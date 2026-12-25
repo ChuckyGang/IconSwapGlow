@@ -16,7 +16,7 @@ https://github.com/ChuckyGang/IconSwapGlow
    partition or the GlowIcons drawer of a CD. **Add...** adds more of them; the
    first one wins when several have the same icon.
 3. Look through the list. Click a line to see the icon as it is **now** and the
-   **new** one.
+   **new** one. A name that ends in `/` is the icon of a drawer.
 4. Press **Replace**. **Undo** takes it back.
 
 What an icon gets:

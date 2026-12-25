@@ -80,6 +80,7 @@ static void row(void *ud, LONG i, LONG x, LONG y)
     struct RastPort *rp = g->l.w->RPort;
     LONG b = g->l.rowh - 3, w = g->l.width, hw, fg;
     char name[IS_PATHLEN];
+    char *end;
     Item *t;
     if (i >= g->l.total) { fill(rp, e->pen[SHINEPEN], x, y, w, g->l.rowh); return; }
     t = g->row[i];
@@ -103,7 +104,9 @@ static void row(void *ud, LONG i, LONG x, LONG y)
     hw = textw(e, how_text(t));
     if (hw + 60 < w) { text(e, rp, fg, x + w - hw, y + 1, hw, how_text(t), FALSE); w -= hw + 8; }
     is_strlcpy(name, t->path, sizeof(name));
-    name[strlen(name) - 5] = 0;
+    end = name + strlen(name) - 5;                             /* off with the .info */
+    if (t->type == ICT_DRAWER) *end++ = '/';                   /* a drawer often has the name of the program in it */
+    *end = 0;
     text(e, rp, fg, x, y + 1, w, name, TRUE);
 }
 
