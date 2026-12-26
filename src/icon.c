@@ -223,7 +223,7 @@ static Pic *decode_glow(const Icon *ic)
 
 /* NewIcons: 7 bits per character, runs of zero bits, every tooltype line
  * begins on a fresh item. */
-static Pic *decode_newicon(const Icon *ic)
+static Pic *decode_newicon(const Icon *ic, const char *tag)          /* "IM1=", or "IM2=" when selected */
 {
     ULONG pos = 0, len, i, npix = 0, want, got = 0, npal, depth = 1;
     const char *t;
@@ -233,7 +233,7 @@ static Pic *decode_newicon(const Icon *ic)
         ULONG acc = 0;
         int bits = 0;
         BOOL pal;
-        if (len < 5 || memcmp(t, "IM1=", 4)) continue;
+        if (len < 5 || memcmp(t, tag, 4)) continue;
         while (len && !t[len - 1]) len--;
         i = 4;
         if (first) {
@@ -311,7 +311,7 @@ Pic *icon_decode(const Icon *ic)
 {
     Pic *p = NULL;
     if (ic->fmt == FMT_GLOW) p = decode_glow(ic);
-    if (ic->fmt == FMT_NEWICON) p = decode_newicon(ic);
+    if (ic->fmt == FMT_NEWICON) p = decode_newicon(ic, "IM1=");
     return p ? p : decode_planes(ic);
 }
 
@@ -354,16 +354,20 @@ static BOOL is_newicon_tool(const char *t, ULONG len)
 }
 
 /* The tooltypes of `base` without NewIcon pictures, then the NewIcon
- * picture of `pic`.  out = NULL only counts. */
-static ULONG write_tools(const Icon *base, const Icon *pic, UBYTE *out)
+ * picture of `nic`, if any.  out = NULL only counts. */
+static ULONG write_tools(const Icon *base, const Icon *nic, UBYTE *out)
 {
     ULONG pos, len, n = 0, size = 4, held = 0, heldlen = 0;
     const char *t, *heldt = NULL;
     int k;
+    if (nic == base) {                                        /* nothing changes */
+        if (out) memcpy(out, base->d + base->tools.off, base->tools.len);
+        return base->tools.len;
+    }
     for (k = 0; k < 2; k++) {
-        const Icon *ic = k ? pic : base;
+        const Icon *ic = k ? nic : base;
         BOOL other = FALSE;                 /* does the icon's own tooltype follow? */
-        if (k && pic->fmt != FMT_NEWICON) break;
+        if (k && !nic) break;
         pos = 0; held = 0;
         while ((t = next_tool(ic, &pos, &len)) != NULL) {
             BOOL ni = is_newicon_tool(t, len);
@@ -433,13 +437,13 @@ UBYTE *icon_make_planar(const Icon *pic, ULONG *len)
     return d;
 }
 
-UBYTE *icon_swap(const Icon *base, const Icon *pic, const Icon *planar, ULONG *plen)
+UBYTE *icon_swap(const Icon *base, const Icon *pic, const Icon *planar, const Icon *ni, ULONG *plen)
 {
     ULONG tools, len, o;
     UBYTE *out;
     if (!planar) planar = pic;
     if (!planar->img1.len) return NULL;
-    tools = write_tools(base, pic, NULL);
+    tools = write_tools(base, ni, NULL);
     len = DO_SIZE + base->drawer.len + planar->img1.len + planar->img2.len + base->deftool.len + tools +
           base->toolwin.len + base->drawer2.len + pic->form.len;
     out = (UBYTE *)mem_alloc(len);
@@ -456,7 +460,7 @@ UBYTE *icon_swap(const Icon *base, const Icon *pic, const Icon *planar, ULONG *p
     PUT(planar, img1);
     PUT(planar, img2);
     PUT(base, deftool);
-    if (tools) { write_tools(base, pic, out + o); o += tools; }
+    if (tools) { write_tools(base, ni, out + o); o += tools; }
     PUT(base, toolwin);
     PUT(base, drawer2);
     PUT(pic, form);
@@ -483,11 +487,103 @@ UBYTE *icon_export(const Icon *pic, UBYTE type, ULONG *len)
     d[76] = 0x10;                                             /* stack 4096 */
     if (drawer) { wl(d + DO_DRAWER, 1); memcpy(d + DO_SIZE, win, sizeof(win)); }
     if (!icon_parse(&base, d, drawer ? sizeof(d) : DO_SIZE)) return NULL;
-    return icon_swap(&base, pic, NULL, len);
+    return icon_swap(&base, pic, NULL, NULL, len);
+}
+
+/* ---- NewIcon to GlowIcon ------------------------------------------------------ */
+typedef struct { UBYTE *p; ULONG acc; int n; } OutBits;
+
+static void putbits(OutBits *b, ULONG v, int n)
+{
+    b->acc = (b->acc << n) | v;
+    b->n += n;
+    while (b->n >= 8) { b->n -= 8; *b->p++ = (UBYTE)(b->acc >> b->n); }
+}
+
+/* The opposite of unpack().  Returns the end. */
+static UBYTE *pack(const UBYTE *src, ULONG len, UBYTE *out, int depth)
+{
+    OutBits b;
+    ULONG i = 0, k, r;
+    b.p = out; b.acc = 0; b.n = 0;
+    while (i < len) {
+        for (r = 1; r < 128 && i + r < len && src[i + r] == src[i]; r++) ;
+        if (r > 2) {
+            putbits(&b, 257 - r, 8);
+            putbits(&b, src[i], depth);
+            i += r;
+            continue;
+        }
+        for (k = i; k < len && k - i < 128; k++)               /* up to where a run begins */
+            if (k + 2 < len && src[k] == src[k + 1] && src[k] == src[k + 2]) break;
+        putbits(&b, k - i - 1, 8);
+        for (; i < k; i++) putbits(&b, src[i], depth);
+    }
+    if (b.n) putbits(&b, 0, 8 - b.n);
+    return b.p;
+}
+
+static UBYTE *put_imag(UBYTE *o, Pic *p)
+{
+    ULONG i, n = (ULONG)p->w * p->h, l;
+    int depth = 1;
+    UBYTE *start = o, *e, *pal;
+    while ((1UL << depth) < p->ncol) depth++;
+    for (i = 0; i < n; i++) if (p->pix[i] >= p->ncol) p->pix[i] = 0;
+    memcpy(o, "IMAG", 4);
+    o[8] = p->transp >= 0 ? (UBYTE)p->transp : 0;
+    o[9] = (UBYTE)(p->ncol - 1);
+    o[10] = p->transp >= 0 ? 3 : 2;                          /* transparent colour, palette */
+    o[11] = 1; o[12] = 1; o[13] = (UBYTE)depth;               /* both are packed */
+    pal = pack(p->pix, n, o + 18, depth);
+    e = pack(p->pal, (ULONG)p->ncol * 3, pal, 8);
+    l = (ULONG)(pal - (o + 18)) - 1;
+    o[14] = (UBYTE)(l >> 8); o[15] = (UBYTE)l;
+    l = (ULONG)(e - pal) - 1;
+    o[16] = (UBYTE)(l >> 8); o[17] = (UBYTE)l;
+    wl(o + 4, (ULONG)(e - start) - 8);
+    if ((e - start) & 1) *e++ = 0;
+    return e;
+}
+
+UBYTE *icon_to_glow(const Icon *ic, ULONG *len)
+{
+    Pic *a = decode_newicon(ic, "IM1="), *b = decode_newicon(ic, "IM2=");
+    ULONG at = ic->form.len ? ic->form.off : ic->len, n, l;
+    UBYTE *d = NULL, *o, *out = NULL;
+    Icon t;
+    if (b && a && (a->w != b->w || a->h != b->h)) { pic_free(b); b = NULL; }
+    if (!a || a->w > 256 || a->h > 256) goto out;
+    n = (ULONG)a->w * a->h;
+    d = (UBYTE *)mem_alloc(at + 64 + 2 * (n + n / 64 + 900));
+    if (!d) goto out;
+    memcpy(d, ic->d, at);
+    o = d + at;
+    memcpy(o, "FORM", 4); memcpy(o + 8, "ICONFACE", 8);
+    o[19] = 6;
+    o[20] = (UBYTE)(a->w - 1); o[21] = (UBYTE)(a->h - 1);
+    o[23] = 0x11;                                             /* aspect 1:1 */
+    l = (ULONG)(b && b->ncol > a->ncol ? b->ncol : a->ncol) * 3 - 1;
+    o[24] = (UBYTE)(l >> 8); o[25] = (UBYTE)l;                /* the largest palette */
+    o = put_imag(o + 26, a);
+    if (b) o = put_imag(o, b);
+    wl(d + at + 4, (ULONG)(o - (d + at)) - 8);
+    if (icon_parse(&t, d, (ULONG)(o - d)) && t.fmt == FMT_GLOW) out = icon_swap(&t, &t, NULL, NULL, len);
+out:
+    mem_free(d);
+    pic_free(a);
+    pic_free(b);
+    return out;
 }
 
 ULONG icon_piccrc(const Icon *ic)
 {
     if (ic->form.len) return is_crc32(0, ic->d + ic->form.off, ic->form.len);
+    if (ic->fmt == FMT_NEWICON) {
+        ULONG pos = 0, len, crc = 0;
+        const char *t;
+        while ((t = next_tool(ic, &pos, &len)) != NULL) if (len > 4 && !memcmp(t, "IM1=", 4)) crc = is_crc32(crc, t, len);
+        return crc;
+    }
     return is_crc32(0, ic->d + ic->img1.off, ic->img1.len);
 }

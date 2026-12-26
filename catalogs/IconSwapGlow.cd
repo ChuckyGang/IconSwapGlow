@@ -315,3 +315,20 @@ This drawer is not a pack, or the pack has no list\nof the icons it came from (m
 MSG_HOW_GLOW
 is a GlowIcon
 ;
+; in the list: this NewIcon can become a GlowIcon with the same picture
+MSG_HOW_OWN
+its NewIcon
+;
+; the two ways to look at pictures in the "Pick an icon" window
+MSG_VIEW_COLL
+Collection
+;
+MSG_VIEW_DISKS
+Disks and drawers
+;
+MSG_BROWSE_HELP
+Double-click a drawer to look into it.
+;
+MSG_NO_COLOUR
+This one has no GlowIcon or NewIcon to copy.
+;

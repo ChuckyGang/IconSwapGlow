@@ -41,6 +41,8 @@ def parse(d):
     if len(keep.get('d2', b'')) < 6: keep['d2'] = b''        # cut off: worth nothing
     return keep, pic
 
+def face(d): f = d.find(b'FACE'); return (d[f+8] + 1, d[f+9] + 1) if f > 0 else None
+
 def snap(root):
     r = {}
     for p, _, fs in os.walk(root):
@@ -74,7 +76,8 @@ def cycle(fix, glow, extra):
         a, b = parse(before[n]), parse(after[n])
         assert n.lower().endswith('.info')
         assert a[0] == b[0], (n, a[0], b[0])
-        assert b[1]['form'] and b[1]['form'] in forms and not b[1]['new'], n
+        assert b[1]['form'] and b[1]['form'] in forms and b[1]['new'] == a[1]['new'], n        # only the GlowIcon is new
+        if W(before[n], 12) > 8: assert [b[1].get(x) for x in ('size', 1, 2)] == [a[1].get(x) for x in ('size', 1, 2)], n
     print('  %-60s %4d changed' % (' '.join(extra), len(changed)), out.strip().splitlines()[-1])
     return before, len(changed)
 
@@ -122,6 +125,65 @@ def icon(typ, w=16, h=8, fill=0x55, tools=(), deftool=b'', glow=None, second=Fal
         d += b'FORM' + struct.pack('>I', len(body)) + body
     return d
 
+def newicon(w, h, pal, pix, tag=b'IM1=', transp=True):
+    """The tooltypes of a NewIcon: 7 bits a character, each line on its own."""
+    depth = max(1, (len(pal) // 3 - 1).bit_length()); out = []
+    def lines(vals, bits, head):
+        per = 100 * 7 // bits                              # values in a line
+        for i in range(0, len(vals), per):
+            s = ''.join(format(v, '0%db' % bits) for v in vals[i:i + per]); s += '0' * (-len(s) % 7)
+            c = [int(s[k:k + 7], 2) for k in range(0, len(s), 7)]
+            out.append(tag + (head if not i else b'') + bytes(v + 0x20 if v < 0x50 else v + 0x51 for v in c))
+    n = len(pal) // 3
+    lines(pal, 8, bytes([0x42 if transp else 0x43, w + 0x21, h + 0x21, (n >> 6) + 0x21, (n & 63) + 0x21])); lines(pix, depth, b'')
+    return out
+
+def unglow(d):
+    """The pictures of a GlowIcon: [(pixels, palette, transparent colour)]."""
+    f = d.index(b'FORM'); end = f + 8 + L(d, f + 4); o = f + 12; r = []; assert end == len(d)
+    def unpack(s, n, bits):
+        v = int.from_bytes(s, 'big'); left = len(s) * 8; res = []
+        def get(k):
+            nonlocal left
+            left -= k; assert left >= 0; return v >> left & (1 << k) - 1
+        while len(res) < n:
+            c = get(8)
+            if c < 128: res += [get(bits) for _ in range(c + 1)]
+            elif c > 128: res += [get(bits)] * (257 - c)
+        assert len(res) == n and left < 8; return res
+    while o < end:
+        l = L(d, o + 4); b = d[o + 8:o + 8 + l]
+        if d[o:o+4] == b'FACE': w, h = b[0] + 1, b[1] + 1; most = W(b, 4) + 1
+        else:
+            t, nc, fl, f1, f2, dep, n1, n2 = struct.unpack('>BBBBBBHH', b[:10]); assert f1 == f2 == 1 and l == 10 + n1 + 1 + n2 + 1
+            assert (nc + 1) * 3 <= most
+            r.append((unpack(b[10:11 + n1], w * h, dep), unpack(b[11 + n1:], (nc + 1) * 3, 8), t if fl & 1 else -1))
+        o += 8 + l + (l & 1)
+    return (w, h), r
+
+def newicons():
+    """NewIcons as the source: they become GlowIcons with exactly those pixels."""
+    import random
+    rnd = random.Random(5); tmp = tempfile.mkdtemp()
+    try:
+        ni, fx = os.path.join(tmp, 'ni'), os.path.join(tmp, 'fx'); os.makedirs(ni); os.makedirs(fx); want = {}
+        for i, (w, h, n) in enumerate(((36, 40, 16), (1, 1, 2), (93, 93, 256), (46, 46, 5), (17, 9, 3), (52, 30, 32), (40, 40, 1))):
+            pal = [rnd.randrange(256) for _ in range(n * 3)]; pics = []; tools = [b' ', b"*** DON'T EDIT THE FOLLOWING LINES!! ***"]
+            for k in range(1 + i % 2):
+                pix = []
+                while len(pix) < w * h: pix += [rnd.randrange(n)] * rnd.choice((1, 1, 2, 3, 40, 300))
+                pix = pix[:w * h]; pics.append((pix, pal, 0 if i != 3 else -1)); tools += newicon(w, h, pal, pix, b'IM%d=' % (k + 1), i != 3)
+            open(os.path.join(ni, 'N%d.info' % i), 'wb').write(icon(3, tools=[b'SECRET=1'] + tools, deftool=b'x')); want[i] = ((w, h), pics)
+            open(os.path.join(fx, 'N%d.info' % i), 'wb').write(icon(3, 20, 12, fill=0x33, tools=[b'MINE=1'], x=i))
+        open(os.path.join(ni, 'Bad.info'), 'wb').write(icon(3, tools=[b'IM1=C1)!!abc'])); open(os.path.join(fx, 'Bad.info'), 'wb').write(icon(3))
+        b = snap(fx); run(fx, 'FROM=' + ni, 'PROGRAMS', 'REPLACE', rc=10); z = snap(fx); assert z['Bad.info'] == b['Bad.info']
+        for i in want:
+            n = 'N%d.info' % i; f = z[n].index(b'FORM'); assert z[n][:f] == b[n], n            # all else as it was
+            assert unglow(z[n]) == want[i], n
+        undo(fx, b)
+        assert 'No GlowIcons' in run(ni, 'EXPORT=' + os.path.join(tmp, 'pk'), rc=10) or not os.path.exists(os.path.join(tmp, 'pk'))     # a pack is of GlowIcons
+    finally: shutil.rmtree(tmp)
+
 def synthetic():
     tmp = tempfile.mkdtemp()
     fix, g = os.path.join(tmp, 'fix'), os.path.join(tmp, 'glow')
@@ -152,7 +214,7 @@ def synthetic():
         a = snap(fix)
         ni = parse(a['NI.info'])[0]['tools']; assert ni == [b'KEEP=1\0'], ni
         assert a['Text.info'] == b['Text.info']                       # nothing to give a document
-        assert parse(a['Tools/COMMODITIES.info'])[1]['size'][:4] == struct.pack('>HH', 32, 32)
+        assert face(a['Tools/COMMODITIES.info']) == (32, 32)
         # the user's default icons: alone, and before the collection's.  A program icon is good enough for a drawer.
         c2 = snap(fix); undo(fix, b); defs = {'ICONSWAPGLOW_DEFAULTS': os.path.join(tmp, 'defs')}
         assert 'No default icon' in run(fix, 'DEFAULTS', env=defs, rc=10)
@@ -160,8 +222,8 @@ def synthetic():
         put(defs['ICONSWAPGLOW_DEFAULTS'], 'def_drawer.info', icon(3, 50, 50, glow=7))
         for a1 in ([], ['FROM=' + g]):
             run(fix, *a1, 'DEFAULTS', 'REPLACE', env=defs); z = snap(fix)
-            assert parse(z['My Stuff.info'])[1]['size'][:4] == struct.pack('>HH', 50, 50) and z['Text.info'] == b['Text.info']
-            assert parse(z['Tools.info'])[1]['size'][:4] == (struct.pack('>HH', 40, 40) if a1 else struct.pack('>HH', 50, 50))
+            assert face(z['My Stuff.info']) == (50, 50) and z['Text.info'] == b['Text.info']
+            assert face(z['Tools.info']) == ((40, 40) if a1 else (50, 50))
             undo(fix, b)
         run(fix, 'FROM=' + g, *ALL, 'DEFAULTS', 'NEWICONS', 'REPLACE'); assert snap(fix) == c2
         # a pack: GlowIcons only, no settings, the user's default first, never into something that is there
@@ -233,7 +295,7 @@ def synthetic():
         assert 'gone.info' not in z and all(z[n] == b4[n] for n in b4 if n != 'gone.info')
         # the ordinary way: the same place goes first, the maker's default is the default
         run(rt, 'UNDO'); run(rt, 'FROM=' + rp, 'DOCUMENTS', 'REPLACE'); z = snap(rt); assert all(z[n + '.info'] == b4[n + '.info'] for n in ('Doc', 'A/Doc', 'B/Doc', 'B/C/Doc'))
-        put(rt, 'Zz.info', icon(2)); run(rt, 'FROM=' + rp, 'DEFAULTS', 'REPLACE'); assert parse(snap(rt)['Zz.info'])[1]['size'][:4] == struct.pack('>HH', 50, 50)
+        put(rt, 'Zz.info', icon(2)); run(rt, 'FROM=' + rp, 'DEFAULTS', 'REPLACE'); assert face(snap(rt)['Zz.info']) == (50, 50)
         # neat rows: nothing overlaps, drawers first, by name, inside the window; only places change
         td = os.path.join(tmp, 'td')
         def win(d, w, sx=0): d = bytearray(d); d[78+4:78+8] = struct.pack('>HH', w, 200); d[78+48:78+56] = struct.pack('>ii', sx, sx); return bytes(d)
@@ -285,6 +347,7 @@ def synthetic():
         run(fix, 'UNDO', rc=5); run('/nonexistent', 'FROM=' + g, rc=10); run(fix, 'FROM=' + fix + '/bad', rc=10)
     finally: shutil.rmtree(tmp)
 
+newicons()
 synthetic()
 if len(sys.argv) > 2: real(sys.argv[1], sys.argv[2:])
 print('coretest: all OK')

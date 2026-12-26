@@ -122,9 +122,13 @@ BOOL  icon_has_planar(const Icon *ic);
 /* An icon file with nothing but a planar picture, in the four Workbench
  * colours, made from the colour picture. */
 UBYTE *icon_make_planar(const Icon *pic, ULONG *len);
-/* A new .info file: everything of `base` with the picture of `pic`, and the
- * planar picture of `planar` (NULL = that of pic). */
-UBYTE *icon_swap(const Icon *base, const Icon *pic, const Icon *planar, ULONG *len);
+/* An icon has up to three pictures: planar, NewIcon (in tooltypes), GlowIcon.
+ * A new .info file: everything of `base` with the GlowIcon of `pic`, the
+ * planar picture of `planar` (NULL = that of pic) and the NewIcon of `ni`
+ * (NULL = none). */
+UBYTE *icon_swap(const Icon *base, const Icon *pic, const Icon *planar, const Icon *ni, ULONG *len);
+/* A NewIcon as a GlowIcon: the same file with that instead. */
+UBYTE *icon_to_glow(const Icon *ic, ULONG *len);
 /* Only the picture and the type: nothing of what the icon was set to. */
 UBYTE *icon_export(const Icon *pic, UBYTE type, ULONG *len);
 /* Of the picture only: the same picture gives the same number. */
@@ -156,16 +160,18 @@ typedef struct Coll {                    /* a GlowIcon to take a picture from */
     const char *rel;                     /* below the collection's drawer */
     ULONG hash, crc;
     UBYTE type, dir;                     /* dir = which collection */
+    BOOL  pick;                          /* not of a collection: in Swap.picks */
     struct Coll *next;                   /* same bucket, in the order found */
 } Coll;
 
-enum { HOW_NONE, HOW_NAME, HOW_GENERIC, HOW_PICKED };
+enum { HOW_NONE, HOW_NAME, HOW_GENERIC, HOW_PICKED, HOW_OWN };
 typedef struct {                         /* an icon that can get a picture */
     char *path;                          /* relative to the root */
     const char *name;
     ULONG hash;
     UBYTE type, kind, fmt, how, tick, sel, done;
     Coll *coll;                          /* the new picture, NULL = none */
+    Coll *own;                           /* its own NewIcon */
     UWORD w, h, win, label;              /* swap_tidy: icon_size, width of the name */
     LONG x, y;
 } Item;
@@ -186,10 +192,15 @@ typedef struct Swap {
     /* called often; FALSE = stop */
     BOOL  (*progress)(void *ud, const char *what, ULONG count);
     void *ud;
+    BOOL  newicons;                      /* a collection may have NewIcons too */
+    Coll *picks;                         /* pictures from anywhere, as long as the items */
     struct Block *cblocks, *iblocks;     /* memory for the names */
 } Swap;
 
 void  swap_init(Swap *s);
+/* The picture of any icon file, to put in Item.coll.  NULL = it has neither
+ * a GlowIcon nor a NewIcon.  Goes away with the items. */
+Coll *swap_pick(Swap *s, const char *path);
 /* Keep this picture as the default for the type.  FALSE = plat_error(). */
 BOOL  swap_set_default(Swap *s, UBYTE type, const Coll *c);
 BOOL  swap_clear_default(Swap *s, UBYTE type);           /* swap_match afterwards */

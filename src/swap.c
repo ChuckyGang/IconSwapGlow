@@ -81,10 +81,23 @@ static void load_default(Swap *s, UBYTE type)
     mem_free(d);
 }
 
+/* An icon file to take a picture from: a NewIcon becomes a GlowIcon. */
+static UBYTE *load_glow(const char *path, ULONG *len)
+{
+    Icon ic;
+    UBYTE *d = plat_load(path, len), *g;
+    if (!d || !icon_parse(&ic, d, *len) || ic.fmt != FMT_NEWICON) return d;
+    g = icon_to_glow(&ic, len);
+    if (!g) return d;                                         /* rubbish in it; is refused later */
+    mem_free(d);
+    return g;
+}
+
 void swap_init(Swap *s)
 {
     UBYTE t;
     memset(s, 0, sizeof(*s));
+    s->newicons = TRUE;
     for (t = 1; t <= ICT_TRASH; t++) load_default(s, t);
 }
 
@@ -92,7 +105,7 @@ BOOL swap_set_default(Swap *s, UBYTE type, const Coll *c)
 {
     char dir[IS_PATHLEN];
     ULONG len;
-    UBYTE *d = plat_load(c->path, &len);
+    UBYTE *d = load_glow(c->path, &len);
     BOOL ok;
     if (!d) return FALSE;
     plat_defdir(dir, sizeof(dir));
@@ -109,9 +122,40 @@ static void free_blocks(struct Block **chain)
     *chain = NULL;
 }
 
+static Coll *new_pick(Swap *s, const char *path, UBYTE type)
+{
+    Coll *c = (Coll *)mem_alloc(sizeof(Coll));
+    if (!c) return NULL;
+    c->path = keep(&s->iblocks, path);
+    if (!c->path) { mem_free(c); return NULL; }
+    c->name = c->rel = is_basename(c->path);
+    c->hash = is_hash(c->name);
+    c->type = type;
+    c->pick = TRUE;
+    c->next = s->picks;
+    s->picks = c;
+    return c;
+}
+
+Coll *swap_pick(Swap *s, const char *path)
+{
+    Icon ic;
+    ULONG len;
+    UBYTE *d;
+    Coll *c = NULL;
+    for (c = s->picks; c; c = c->next) if (c->crc && !is_stricmp(c->path, path)) return c;
+    d = load_glow(path, &len);
+    if (d && len <= ICON_MAX && icon_parse(&ic, d, len) && ic.fmt == FMT_GLOW && (c = new_pick(s, path, ic.type)) != NULL)
+        c->crc = icon_piccrc(&ic);
+    mem_free(d);
+    return c;
+}
+
 void swap_free_items(Swap *s)
 {
     ULONG i;
+    Coll *c;
+    while ((c = s->picks) != NULL) { s->picks = c->next; mem_free(c); }
     for (i = 0; i < s->nitem; i++) mem_free(s->item[i]);
     mem_free(s->item);
     free_blocks(&s->iblocks);
@@ -122,7 +166,7 @@ void swap_free_items(Swap *s)
 void swap_free_coll(Swap *s)
 {
     ULONG i;
-    for (i = 0; i < s->nitem; i++) { s->item[i]->coll = NULL; s->item[i]->how = HOW_NONE; s->item[i]->tick = 0; }
+    for (i = 0; i < s->nitem; i++) if (!s->item[i]->coll || !s->item[i]->coll->pick) { s->item[i]->coll = NULL; s->item[i]->how = HOW_NONE; s->item[i]->tick = 0; }
     for (i = 0; i < s->ncoll; i++) mem_free(s->coll[i]);
     mem_free(s->coll);
     free_blocks(&s->cblocks);
@@ -179,7 +223,7 @@ static void look_at(struct Walk *w, const char *name)
     if (!d || len > ICON_MAX || !icon_parse(&ic, d, len)) {
         if (w->what == W_SCAN) s->nbad++;
     } else if (w->what == W_GLOW || w->what == W_PLANAR) {
-        if ((w->what == W_GLOW ? ic.fmt == FMT_GLOW && ic.img1.len : icon_has_planar(&ic)) && type_kind(ic.type)) {
+        if ((w->what == W_GLOW ? (ic.fmt == FMT_GLOW || (s->newicons && ic.fmt == FMT_NEWICON)) && ic.img1.len : icon_has_planar(&ic)) && type_kind(ic.type)) {
             Coll *c = (Coll *)mem_alloc(sizeof(Coll));
             if (c && grow((void ***)&s->coll, s->ncoll, &s->acoll) && (c->path = keep(&s->cblocks, w->full)) != NULL) {
                 c->name = is_basename(c->path);
@@ -363,6 +407,13 @@ void swap_match(Swap *s, UBYTE generic)
         it->how = HOW_NONE;
         it->coll = find_name(s, it->name, it->hash, it->type, it->path);
         if (it->coll) it->how = HOW_NAME;
+        else if (s->all && it->fmt == FMT_NEWICON) {          /* the picture it has already, as a GlowIcon */
+            char full[IS_PATHLEN];
+            is_join(full, sizeof(full), s->root, it->path);
+            if (!it->own) it->own = new_pick(s, full, it->type);
+            it->coll = it->own;
+            if (it->coll) it->how = HOW_OWN;
+        }
         else if ((generic & it->kind) && gen[it->type]) { it->coll = gen[it->type]; it->how = HOW_GENERIC; }
         if (it->coll != was) it->tick = it->coll && it->fmt == FMT_OLD;         /* NewIcons have colours: ask first */
     }
@@ -384,6 +435,7 @@ LONG swap_fill_defaults(Swap *s, const char *dir)
     if (!f) return -1;
     f->progress = s->progress;
     f->ud = s->ud;
+    f->newicons = TRUE;
     if (swap_collect(f, dir, 0)) {
         n = 0;
         for (t = 1; t <= ICT_TRASH && !f->stopped; t++) {
@@ -443,18 +495,18 @@ static void why(char *err, ULONG size, const char *path, const char *text)
 }
 
 /* The new file, checked by reading its parts back out of it. */
-static UBYTE *make_new(const Icon *old, const Icon *pic, const Icon *planar, ULONG *len)
+static UBYTE *make_new(const Icon *old, const Icon *pic, const Icon *planar, const Icon *ni, ULONG *len)
 {
     Icon chk, made;
     ULONG l;
     UBYTE *n, *m = NULL;
-    /* a GlowIcon with only a dot for older systems must not cost the icon
-     * the planar picture it has */
-    if (!planar && !icon_has_planar(pic)) {
+    /* only the GlowIcon is replaced.  An icon with no more than a dot for
+     * older systems gets a picture there: of the new one, or made. */
+    if (!planar) {
         if (icon_has_planar(old)) planar = old;
-        else if ((m = icon_make_planar(pic, &l)) != NULL && icon_parse(&made, m, l)) planar = &made;
+        else if (!icon_has_planar(pic) && (m = icon_make_planar(pic, &l)) != NULL && icon_parse(&made, m, l)) planar = &made;
     }
-    n = icon_swap(old, pic, planar, len);
+    n = icon_swap(old, pic, planar, ni, len);
     mem_free(m);
     if (!n) return NULL;
     if (!planar) planar = pic;
@@ -480,7 +532,7 @@ static UBYTE *make_plain(const Icon *old, const Icon *planar, ULONG *len)
         if (!m || !icon_parse(&made, m, l) || !icon_has_planar(&made)) { mem_free(m); return NULL; }
         planar = &made;
     }
-    n = make_new(old, &plain, planar, len);
+    n = make_new(old, &plain, planar, old, len);
     mem_free(m);
     return n;
 }
@@ -488,8 +540,8 @@ static UBYTE *make_plain(const Icon *old, const Icon *planar, ULONG *len)
 static UBYTE *new_file(const Swap *s, const Icon *old, const Icon *pic, ULONG *len)
 {
     if (s->strip)  return make_plain(old, pic, len);
-    if (s->planar) return make_new(old, old, pic, len);
-    return make_new(old, pic, NULL, len);
+    if (s->planar) return make_new(old, old, pic, old, len);
+    return make_new(old, pic, NULL, old, len);
 }
 
 /* Write and read back; puts the old file back if that fails. */
@@ -544,7 +596,7 @@ ULONG swap_apply(Swap *s, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
         if (s->progress && !s->progress(s->ud, t->path, done)) { s->stopped = TRUE; break; }
         if (t->coll && srcof != t->coll) {
             mem_free(src);
-            src = plat_load(t->coll->path, &srclen);
+            src = s->planar || s->strip ? plat_load(t->coll->path, &srclen) : load_glow(t->coll->path, &srclen);
             srcof = src ? t->coll : NULL;
         }
         is_join(path, IS_PATHLEN, s->root, t->path);
@@ -552,6 +604,7 @@ ULONG swap_apply(Swap *s, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
         if (!old) why(err, errsize, t->path, NULL);
         else if (t->coll && !src) why(err, errsize, t->coll->path, NULL);
         else if (!icon_parse(&oi, old, oldlen) || oi.type != t->type || (t->coll && !icon_parse(&pi, src, srclen)) ||
+                 (t->coll && !s->planar && !s->strip && pi.fmt != FMT_GLOW) ||
                  (new = new_file(s, &oi, t->coll ? &pi : NULL, &newlen)) == NULL) why(err, errsize, t->path, GS(MSG_ERR_ICON));
         else {
             LONG r = commit(undo, "ISU1", &begun, path, t->path, old, oldlen, new, newlen, err, errsize);
@@ -873,7 +926,7 @@ LONG swap_undo(Swap *s, const char *root, ULONG *failed, char *err, ULONG errsiz
                 if (ci.drawer.len && oi.drawer.len) memcpy(mix + ICON_SCROLL, old + ICON_SCROLL, 8);
             } else if (!places && is_crc32(0, cur, curlen) != newcrc && !(curlen == size && !memcmp(cur, old, size)) &&
                 icon_parse(&ci, cur, curlen) && icon_parse(&oi, old, size) && oi.type == ci.type)
-                mix = make_new(&ci, &oi, &oi, &mixlen);
+                mix = make_new(&ci, &oi, &oi, &oi, &mixlen);
             ok = mix ? store(path, mix, mixlen, cur, curlen) : store(path, old, size, cur, curlen);
             if (!ok) why(err, errsize, rel, NULL);
         }

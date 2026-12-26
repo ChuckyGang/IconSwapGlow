@@ -205,21 +205,34 @@ BOOL pick_dir(Env *e, const char *title, char *path, ULONG size)
     return ok;
 }
 
-/* ---- an icon, by its picture ----------------------------------------------- */
-enum { P_SCROLL = 1, P_KIND, P_NAME, P_CANCEL, P_USE, P_DEFAULT };
+/* ---- an icon, by its picture ------------------------------------------------
+ * Two views in one window: the pictures of the collection, or what is in a
+ * drawer, to walk through all disks. */
+enum { P_SCROLL = 1, P_KIND, P_NAME, P_CANCEL, P_USE, P_DEFAULT, P_VIEW, P_PATH, P_OPEN, P_PARENT, P_DISKS };
 #define MAXPICS 160                      /* pictures kept in memory */
 
-struct Cell { Coll *c; Pic *pic; LONG next; BOOL tried; };
+struct Cell {
+    Coll *c;                             /* of the collection, or: */
+    char *name;                          /* an .info file, or a drawer or disk */
+    Pic  *pic;
+    LONG  next;
+    UBYTE dir, tried, fmt;
+};
 struct PicWin {
     Env  *e;
     Swap *s;
     List_ l;
     struct Cell *cell;
-    LONG  cur, npics, picw, pich;
+    LONG  room, cur, npics, picw, pich;
     LONG  infoy;
-    struct Gadget *g_name;
+    struct Gadget *g_name, *g_kind, *g_path, *g_nav[3];
     UBYTE kind;
+    BOOL  disks;                         /* the view */
+    const char *filter;
+    char  vol[32][64];
 };
+static char last_dir[IS_PATHLEN];        /* where the user was, for the next time */
+static BOOL last_disks;
 
 static void pw_drop_pics(struct PicWin *p, BOOL all)
 {
@@ -232,33 +245,218 @@ static void pw_drop_pics(struct PicWin *p, BOOL all)
         }
 }
 
-static void pw_fill(struct PicWin *p, const char *filter)
+static void pw_clear(struct PicWin *p)
+{
+    LONG i;
+    pw_drop_pics(p, TRUE);
+    for (i = 0; i < p->l.total; i++) mem_free(p->cell[i].name);
+    p->l.total = p->l.top = 0;
+    p->cur = -1;
+}
+
+static struct Cell *pw_new(struct PicWin *p)
+{
+    struct Cell *c;
+    if (p->l.total >= p->room) {
+        LONG want = p->room ? p->room * 2 : 128;
+        c = (struct Cell *)mem_alloc((ULONG)want * sizeof(struct Cell));
+        if (!c) return NULL;
+        if (p->cell) { memcpy(c, p->cell, (ULONG)p->l.total * sizeof(struct Cell)); mem_free(p->cell); }
+        p->cell = c; p->room = want;
+    }
+    c = &p->cell[p->l.total++];
+    memset(c, 0, sizeof(*c));
+    return c;
+}
+
+static const char *cell_name(const struct Cell *c) { return c->c ? c->c->name : c->name; }
+
+/* The drawers first, then by name. */
+static int cell_cmp(const struct Cell *a, const struct Cell *b)
+{
+    if (a->dir != b->dir) return a->dir ? -1 : 1;
+    return is_stricmp(cell_name(a), cell_name(b));
+}
+
+static void pw_sort(struct PicWin *p)
+{
+    LONG gap, a, b;
+    for (gap = p->l.total / 2; gap; gap /= 2)
+        for (a = gap; a < p->l.total; a++) {
+            struct Cell c = p->cell[a];
+            for (b = a; b >= gap && cell_cmp(&p->cell[b - gap], &c) > 0; b -= gap) p->cell[b] = p->cell[b - gap];
+            p->cell[b] = c;
+        }
+}
+
+static void fill_coll(struct PicWin *p)
 {
     ULONG i;
-    LONG n = 0, gap, a, b, head[256];                      /* chains of cells by picture */
-    pw_drop_pics(p, TRUE);
+    LONG a, head[256];                                      /* chains of cells by picture */
     for (a = 0; a < 256; a++) head[a] = -1;
     for (i = 1; i <= ICT_TRASH + p->s->ncoll; i++) {        /* the default icons first */
         Coll *c = i <= ICT_TRASH ? &p->s->def[i] : p->s->coll[i - ICT_TRASH - 1];
+        struct Cell *n;
         if (!c->path) continue;
         if (p->kind && type_kind(c->type) != p->kind) continue;
-        if (filter[0] && !is_contains(c->name, filter)) continue;
+        if (p->filter[0] && !is_contains(c->name, p->filter)) continue;
         for (a = head[c->crc & 255]; a >= 0; a = p->cell[a].next) if (p->cell[a].c->crc == c->crc) break;
         if (a >= 0) continue;                              /* each picture once */
-        p->cell[n].next = head[c->crc & 255];
-        head[c->crc & 255] = n;
-        p->cell[n].c = c; p->cell[n].pic = NULL; p->cell[n].tried = FALSE;
-        n++;
+        n = pw_new(p);
+        if (!n) return;
+        n->next = head[c->crc & 255];
+        head[c->crc & 255] = p->l.total - 1;
+        n->c = c;
     }
-    for (gap = n / 2; gap; gap /= 2)
-        for (a = gap; a < n; a++) {
-            Coll *c = p->cell[a].c;
-            for (b = a; b >= gap && is_stricmp(p->cell[b - gap].c->name, c->name) > 0; b -= gap) p->cell[b].c = p->cell[b - gap].c;
-            p->cell[b].c = c;
+}
+
+static BOOL add_entry(void *ud, const char *name, BOOL isdir)
+{
+    struct PicWin *p = (struct PicWin *)ud;
+    ULONG l = strlen(name);
+    char *copy;
+    struct Cell *c;
+    if (!isdir && (l < 6 || is_stricmp(name + l - 5, ".info"))) return TRUE;
+    if (!isdir && p->filter[0] && !is_contains(name, p->filter)) return TRUE;
+    copy = (char *)mem_alloc(l + 1);
+    if (!copy) return FALSE;
+    memcpy(copy, name, l + 1);
+    c = pw_new(p);
+    if (!c) { mem_free(copy); return FALSE; }
+    c->name = copy;
+    c->dir = isdir != 0;
+    return TRUE;
+}
+
+/* The icon of a drawer is shown with the drawer, not once more. */
+static void drop_twins(struct PicWin *p)
+{
+    LONG i, n, dirs = 0;
+    while (dirs < p->l.total && p->cell[dirs].dir) dirs++;
+    for (i = n = dirs; i < p->l.total; i++) {
+        char *s = p->cell[i].name, *dot = s + strlen(s) - 5;
+        LONG lo = 0, hi = dirs, r = 1;
+        *dot = 0;
+        while (lo < hi && r) {
+            LONG mid = (lo + hi) / 2;
+            r = is_stricmp(p->cell[mid].name, s);
+            if (r < 0) lo = mid + 1; else hi = mid;
         }
+        *dot = '.';
+        if (!r) mem_free(s); else p->cell[n++] = p->cell[i];
+    }
     p->l.total = n;
-    p->l.top = 0;
-    p->cur = -1;
+}
+
+static void pw_text(struct PicWin *p, const char *s, BOOL tail)
+{
+    struct RastPort *rp = p->l.w->RPort;
+    LONG x = p->e->bl + PAD, w = p->l.w->Width - p->e->bl - p->e->br - 2 * PAD;
+    fill(rp, p->e->pen[BACKGROUNDPEN], x, p->infoy, w, p->e->fh);
+    text(p->e, rp, p->e->pen[TEXTPEN], x, p->infoy, w, s, tail);
+}
+
+/* The icon file of a cell. */
+static void cell_path(const struct Cell *c, char *buf)
+{
+    if (c->c) { is_strlcpy(buf, c->c->path, IS_PATHLEN); return; }
+    is_join(buf, IS_PATHLEN, last_dir, c->name);
+    if (!c->dir) return;
+    if (!last_dir[0]) is_join(buf, IS_PATHLEN, buf, "Disk.info");
+    else is_strlcat(buf, ".info", IS_PATHLEN);
+}
+
+static BOOL can_use(const struct Cell *c) { return c->c || c->fmt == FMT_GLOW || c->fmt == FMT_NEWICON; }
+
+static void pw_info(struct PicWin *p)
+{
+    char buf[IS_PATHLEN + 80];
+    struct Cell *c = p->cur >= 0 ? &p->cell[p->cur] : NULL;
+    if (c && !c->dir && !can_use(c)) { pw_text(p, GS(MSG_NO_COLOUR), FALSE); return; }
+    if (c && c->dir) is_join(buf, IS_PATHLEN, last_dir, c->name);
+    else if (c) cell_path(c, buf);
+    else if (p->disks) is_strlcpy(buf, GS(MSG_BROWSE_HELP), sizeof(buf));
+    else snprintf(buf, sizeof(buf), GS(MSG_PICTURES), (unsigned long)p->l.total);
+    pw_text(p, buf, c != NULL);
+}
+
+/* Show the view again.  from: the drawer to select, NULL = none. */
+static void pw_fill(struct PicWin *p, const char *from)
+{
+    BOOL ok = TRUE;
+    LONG i;
+    pw_clear(p);
+    p->filter = gad_string(p->g_name);
+    if (!p->disks) fill_coll(p);
+    else if (last_dir[0]) ok = plat_scandir(last_dir, add_entry, p);
+    else {
+        LONG n = plat_volumes(p->vol, 32);
+        for (i = 0; i < n; i++) add_entry(p, p->vol[i], TRUE);
+    }
+    pw_sort(p);
+    if (p->disks) drop_twins(p);
+    gad_set(p->g_path, p->l.w, GTST_String, (IPTR)last_dir);
+    for (i = 0; from && i < p->l.total; i++)
+        if (p->cell[i].dir && !is_stricmp(p->cell[i].name, from)) { p->cur = i; break; }
+    if (p->cur >= 0) list_show(&p->l, p->cur); else list_update(&p->l);
+    if (ok) pw_info(p);
+    else {
+        char b[IS_PATHLEN + 80];
+        snprintf(b, sizeof(b), GS(MSG_CANNOT_READ), last_dir);
+        pw_text(p, b, FALSE);
+    }
+}
+
+static void pw_view(struct PicWin *p)
+{
+    LONG i;
+    last_disks = p->disks;
+    gad_set(p->g_kind, p->l.w, GA_Disabled, p->disks);      /* would have to read every icon first */
+    gad_set(p->g_path, p->l.w, GA_Disabled, !p->disks);
+    for (i = 0; i < 3; i++) gad_set(p->g_nav[i], p->l.w, GA_Disabled, !p->disks);
+    pw_fill(p, NULL);
+}
+
+static void pw_open(struct PicWin *p)
+{
+    if (!p->disks || p->cur < 0 || !p->cell[p->cur].dir) return;
+    if (strlen(last_dir) + strlen(p->cell[p->cur].name) + 8 > IS_PATHLEN) return;
+    is_join(last_dir, sizeof(last_dir), last_dir, p->cell[p->cur].name);
+    pw_fill(p, NULL);
+}
+
+static void pw_parent(struct PicWin *p)
+{
+    char was[IS_PATHLEN], *from;
+    if (!p->disks || !last_dir[0]) return;
+    is_strlcpy(was, last_dir, sizeof(was));
+    if (is_parent(last_dir)) from = (char *)is_basename(was);
+    else { last_dir[0] = 0; from = was; }
+    pw_fill(p, from);
+}
+
+/* The picture that is selected, NULL = there is none to copy. */
+static Coll *pw_use(struct PicWin *p)
+{
+    struct Cell *c = p->cur >= 0 ? &p->cell[p->cur] : NULL;
+    char path[IS_PATHLEN];
+    Coll *r = NULL;
+    if (!c) return NULL;
+    if (c->c) return c->c;
+    cell_path(c, path);
+    if (can_use(c)) r = swap_pick(p->s, path);
+    if (!r) pw_text(p, GS(MSG_NO_COLOUR), FALSE);
+    return r;
+}
+
+/* For a drawer without an icon. */
+static void draw_folder(Env *e, struct RastPort *rp, LONG x, LONG y, LONG w, LONG h)
+{
+    x += (w - 44) / 2; y += (h - 28) / 2;
+    fill(rp, e->pen[TEXTPEN], x, y, 18, 6);
+    fill(rp, e->pen[TEXTPEN], x, y + 4, 44, 24);
+    fill(rp, e->pen[FILLPEN], x + 1, y + 1, 16, 5);
+    fill(rp, e->pen[FILLPEN], x + 1, y + 5, 42, 22);
 }
 
 static void pw_cell(void *ud, LONG i, LONG x, LONG y)
@@ -267,40 +465,34 @@ static void pw_cell(void *ud, LONG i, LONG x, LONG y)
     Env *e = p->e;
     struct RastPort *rp = p->l.w->RPort;
     LONG w = p->l.width / p->l.cols, tw;
-    char name[IS_NAMELEN];
+    char name[IS_PATHLEN];
     BOOL cur = i == p->cur;
+    struct Cell *c;
     if (i >= p->l.total) { fill(rp, e->pen[BACKGROUNDPEN], x, y, w, p->l.rowh); return; }
-    if (!p->cell[i].tried) {
+    c = &p->cell[i];
+    if (!c->tried) {
         if (p->npics >= MAXPICS) pw_drop_pics(p, FALSE);
-        p->cell[i].pic = load_pic(p->cell[i].c->path);
-        p->cell[i].tried = TRUE;
-        if (p->cell[i].pic) p->npics++;
+        cell_path(c, name);
+        c->pic = load_pic_fmt(name, &c->fmt);
+        c->tried = TRUE;
+        if (c->pic) p->npics++;
     }
-    draw_pic(e, rp, p->cell[i].pic, x, y, w, p->pich);
-    is_strlcpy(name, p->cell[i].c->name, sizeof(name));
-    name[strlen(name) - 5] = 0;                             /* .info */
+    draw_pic(e, rp, c->pic, x, y, w, p->pich);
+    if (c->dir && !c->pic) draw_folder(e, rp, x, y, w, p->pich);
+    is_strlcpy(name, cell_name(c), sizeof(name) - 1);
+    if (!c->dir) name[strlen(name) - 5] = 0;                /* .info */
+    else if (last_dir[0]) is_strlcat(name, "/", sizeof(name));
     fill(rp, e->pen[cur ? FILLPEN : BACKGROUNDPEN], x, y + p->pich, w, p->l.rowh - p->pich);
     tw = textw(e, name);
     text(e, rp, e->pen[cur ? FILLTEXTPEN : TEXTPEN], x + (tw < w - 4 ? (w - tw) / 2 : 2), y + p->pich + 1, w - 4, name, FALSE);
 }
 
-static void pw_info(struct PicWin *p)
-{
-    struct RastPort *rp = p->l.w->RPort;
-    LONG x = p->e->bl + PAD, w = p->l.w->Width - p->e->bl - p->e->br - 2 * PAD;
-    char buf[80];
-    fill(rp, p->e->pen[BACKGROUNDPEN], x, p->infoy, w, p->e->fh);
-    snprintf(buf, sizeof(buf), GS(MSG_PICTURES), (unsigned long)p->l.total);
-    text(p->e, rp, p->e->pen[TEXTPEN], x, p->infoy, w, p->cur >= 0 ? p->cell[p->cur].c->path : buf, TRUE);
-}
-
 /* The selected picture becomes the default of the kind that is shown. */
 static void pw_default(struct PicWin *p)
 {
-    struct RastPort *rp = p->l.w->RPort;
-    LONG x = p->e->bl + PAD, w = p->l.w->Width - p->e->bl - p->e->br - 2 * PAD, msg = MSG_DISKS;
+    LONG msg = MSG_DISKS;
     char buf[IS_PATHLEN + 200], why[100];
-    Coll *c = p->cur >= 0 ? p->cell[p->cur].c : NULL;
+    Coll *c = pw_use(p);
     UBYTE t;
     if (!c) return;
     t = c->type;
@@ -314,8 +506,7 @@ static void pw_default(struct PicWin *p)
         plat_error(why, sizeof(why));
         snprintf(buf, sizeof(buf), GS(MSG_DEFAULT_FAIL), p->s->defpath[t], why);
     }
-    fill(rp, p->e->pen[BACKGROUNDPEN], x, p->infoy, w, p->e->fh);
-    text(p->e, rp, p->e->pen[TEXTPEN], x, p->infoy, w, buf, FALSE);
+    pw_text(p, buf, FALSE);
 }
 
 static void pw_select(struct PicWin *p, LONG i)
@@ -336,7 +527,8 @@ static void pw_select(struct PicWin *p, LONG i)
 Coll *pick_icon(Env *e, Swap *s, UBYTE kind, BOOL defbtn)
 {
     static const UBYTE kinds[5] = { K_DRAWERS, K_PROGRAMS, K_DOCUMENTS, K_DISKS, 0 };
-    const char *labels[6];
+    static const LONG nav[3] = { MSG_BTN_OPEN, MSG_BTN_PARENT, MSG_BTN_DISKS };
+    const char *labels[6], *views[3];
     struct PicWin *p = (struct PicWin *)mem_alloc(sizeof(*p));
     struct Gadget *gl = NULL, *g;
     LONG ww, wh, x, y, i, h, bh = e->fh + 4, last = -1;
@@ -345,8 +537,14 @@ Coll *pick_icon(Env *e, Swap *s, UBYTE kind, BOOL defbtn)
     Coll *res = NULL;
     if (!p) return NULL;
     p->e = e; p->s = s; p->kind = kind; p->cur = -1;
-    p->cell = (struct Cell *)mem_alloc((s->ncoll + ICT_TRASH + 1) * sizeof(struct Cell));
-    if (!p->cell) { mem_free(p); return NULL; }
+    p->disks = !s->ncoll || last_disks;
+    if (!last_dir[0] && s->ncoll) {                          /* start in the collection */
+        const Coll *c = s->coll[0];
+        ULONG n = strlen(c->path) - strlen(c->rel);
+        if (n > 1 && c->path[n - 1] == '/') n--;
+        if (n < sizeof(last_dir)) { memcpy(last_dir, c->path, n); last_dir[n] = 0; }
+    }
+    views[0] = GS(MSG_VIEW_COLL); views[1] = GS(MSG_VIEW_DISKS); views[2] = NULL;
     labels[0] = GS(MSG_DRAWERS); labels[1] = GS(MSG_PROGRAMS); labels[2] = GS(MSG_DOCUMENTS);
     labels[3] = GS(MSG_DISKS); labels[4] = GS(MSG_ALL_KINDS); labels[5] = NULL;
 
@@ -354,23 +552,37 @@ Coll *pick_icon(Env *e, Swap *s, UBYTE kind, BOOL defbtn)
     p->l.e = e; p->l.row = pw_cell; p->l.ud = p;
     p->picw = 88; p->pich = 58;
     p->l.rowh = p->pich + e->fh + 4;
-    p->l.x = e->bl + PAD + 2; p->l.y = e->bt + PAD + bh + PAD + 2;
+    p->l.x = e->bl + PAD + 2; p->l.y = e->bt + 3 * PAD + 2 * bh + 2;
     p->l.width = ww - e->bl - e->br - 2 * PAD - SCROLLW - 4;
     p->l.cols = p->l.width / p->picw;
     if (p->l.cols < 1) p->l.cols = 1;
     h = e->scr->Height - 4 - p->l.y - 2 - PAD - e->fh - PAD - bh - PAD - e->bb;
+    if (h < 2 * p->l.rowh && h >= 2 * (40 + e->fh + 4)) {    /* 200-256 lines: two lower rows */
+        p->l.rowh = h / 2;
+        p->pich = p->l.rowh - e->fh - 4;
+    }
     p->l.vis = h / p->l.rowh;
     if (p->l.vis > 6) p->l.vis = 6;
     if (p->l.vis < 1) p->l.vis = 1;
     g = CreateContext(&gl);
     for (i = 0; i < 4 && kinds[i] != kind; i++) ;
     x = e->bl + PAD;
+    h = textw(e, views[0]) > textw(e, views[1]) ? textw(e, views[0]) : textw(e, views[1]);
+    g = mk(e, g, CYCLE_KIND, NULL, P_VIEW, 0, x, e->bt + PAD, h + 40, bh, GTCY_Labels, (IPTR)views, GTCY_Active, (IPTR)(p->disks != 0), 0, 0);
+    x += h + 40 + PAD;
     h = 0;
     { LONG k; for (k = 0; k < 5; k++) if (textw(e, labels[k]) > h) h = textw(e, labels[k]); }
-    g = mk(e, g, CYCLE_KIND, NULL, P_KIND, 0, x, e->bt + PAD, h + 40, bh, GTCY_Labels, (IPTR)labels, GTCY_Active, (IPTR)i, 0, 0);
+    g = p->g_kind = mk(e, g, CYCLE_KIND, NULL, P_KIND, 0, x, e->bt + PAD, h + 40, bh, GTCY_Labels, (IPTR)labels, GTCY_Active, (IPTR)i, 0, 0);
     x += h + 40 + 3 * PAD + textw(e, GS(MSG_NAME_HAS)) + 8;
     g = p->g_name = mk(e, g, STRING_KIND, GS(MSG_NAME_HAS), P_NAME, PLACETEXT_LEFT, x, e->bt + PAD,
                        ww - e->br - PAD - x, bh, GTST_MaxChars, 60, 0, 0, 0, 0);
+    x = e->bl + PAD;
+    h = 0;
+    for (y = 0; y < 3; y++) if (textw(e, GS(nav[y])) > h) h = textw(e, GS(nav[y]));
+    y = e->bt + 2 * PAD + bh;
+    { LONG k; for (k = 0; k < 3; k++, x += h + 16 + PAD)
+        g = p->g_nav[k] = mk(e, g, BUTTON_KIND, GS(nav[k]), (UWORD)(P_OPEN + k), PLACETEXT_IN, x, y, h + 16, bh, 0, 0, 0, 0, 0, 0); }
+    g = p->g_path = mk(e, g, STRING_KIND, NULL, P_PATH, 0, x, y, ww - e->br - PAD - x, bh, GTST_MaxChars, IS_PATHLEN - 1, 0, 0, 0, 0);
     g = p->l.scroll = mk_scroller(e, g, P_SCROLL, p->l.x + p->l.width + 2, p->l.y - 2, p->l.vis * p->l.rowh + 4);
     y = p->infoy = p->l.y + p->l.vis * p->l.rowh + 2 + PAD;
     y += e->fh + PAD;
@@ -384,9 +596,9 @@ Coll *pick_icon(Env *e, Swap *s, UBYTE kind, BOOL defbtn)
     if (p->l.w) {
         box(e, p->l.w->RPort, p->l.x - 2, p->l.y - 2, p->l.width + 4, p->l.vis * p->l.rowh + 4);
         fill(p->l.w->RPort, e->pen[BACKGROUNDPEN], p->l.x, p->l.y, p->l.width, p->l.vis * p->l.rowh);
-        pw_fill(p, "");
-        list_update(&p->l);
-        pw_info(p);
+        i = last_disks;
+        pw_view(p);
+        if (!s->ncoll) last_disks = (BOOL)i;                 /* that was not the user's choice */
     } else done = TRUE;
     while (!done) {
         struct IntuiMessage *m;
@@ -413,7 +625,12 @@ Coll *pick_icon(Env *e, Swap *s, UBYTE kind, BOOL defbtn)
                 break;
             case IDCMP_VANILLAKEY:
                 if (code == 27) done = TRUE;
-                else if (code == 13 && p->cur >= 0) { res = p->cell[p->cur].c; done = TRUE; }
+                else if (code == 8) pw_parent(p);
+                else if (code == 13 && p->cur >= 0) {
+                    if (p->cell[p->cur].dir) pw_open(p);
+                    else done = (res = pw_use(p)) != NULL;
+                    last = -1;
+                }
                 break;
             case IDCMP_RAWKEY:
                 switch (code) {
@@ -427,22 +644,33 @@ Coll *pick_icon(Env *e, Swap *s, UBYTE kind, BOOL defbtn)
                 break;
             case IDCMP_MOUSEBUTTONS:
                 if (code != SELECTDOWN || (i = list_at(&p->l, mx, my)) < 0) break;
-                if (i == last && DoubleClick(lsec, lmic, sec, mic)) { res = p->cell[i].c; done = TRUE; break; }
+                if (i == last && DoubleClick(lsec, lmic, sec, mic)) {
+                    last = -1;
+                    if (p->cell[i].dir) pw_open(p);
+                    else done = (res = pw_use(p)) != NULL;
+                    break;
+                }
                 last = i; lsec = sec; lmic = mic;
                 pw_select(p, i);
                 break;
             case IDCMP_GADGETUP:
                 switch (gad->GadgetID) {
                 case P_KIND: p->kind = kinds[code > 4 ? 4 : code];          /* fall through */
-                case P_NAME:
-                    pw_fill(p, gad_string(p->g_name));
+                case P_NAME: pw_fill(p, NULL); last = -1; break;
+                case P_VIEW: p->disks = code != 0; pw_view(p); last = -1; break;
+                case P_OPEN: pw_open(p); last = -1; break;
+                case P_PARENT: pw_parent(p); last = -1; break;
+                case P_DISKS: last_dir[0] = 0; pw_fill(p, NULL); last = -1; break;
+                case P_PATH:
+                    if (code == 9) break;                    /* Tab, not Return */
+                    is_strlcpy(last_dir, gad_string(p->g_path), sizeof(last_dir));
+                    is_trim(last_dir);
+                    pw_fill(p, NULL);
                     last = -1;
-                    list_update(&p->l);
-                    pw_info(p);
                     break;
                 case P_CANCEL: done = TRUE; break;
                 case P_DEFAULT: pw_default(p); break;
-                case P_USE: if (p->cur >= 0) { res = p->cell[p->cur].c; done = TRUE; } break;
+                case P_USE: done = (res = pw_use(p)) != NULL; break;
                 }
                 break;
             }
@@ -451,7 +679,7 @@ Coll *pick_icon(Env *e, Swap *s, UBYTE kind, BOOL defbtn)
     }
     if (p->l.w) CloseWindow(p->l.w);
     if (gl) FreeGadgets(gl);
-    pw_drop_pics(p, TRUE);
+    pw_clear(p);
     mem_free(p->cell);
     mem_free(p);
     return res;

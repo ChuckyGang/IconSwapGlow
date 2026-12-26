@@ -23,8 +23,8 @@ for size in ('800x600', '640x256'):
     put(fix, 'A/Ed.info', c.icon(3)); put(fix, 'A/Other.info', c.icon(3, tools=[b'X=1']))
     before = c.snap(fix)
     start = ['gadid %d' % FIXCH, 'set 2 ' + fix, 'gadid %d' % ICONCH, 'set 2 ' + g]
-    size_of = lambda n: c.parse(c.snap(fix)[n])[1]['size'][:4]
-    wh = lambda a: bytes([0, a, 0, a])
+    size_of = lambda n: c.face(c.snap(fix)[n])
+    wh = lambda a: (a, a)
     # as suggested: A by name, B and C the default drawer, programs untouched
     gui(tmp, size, start + ['gadid %d' % REPLACE])
     assert [size_of(n + '.info') for n in 'ABC'] == [wh(40), wh(41), wh(41)], size
@@ -33,24 +33,24 @@ for size in ('800x600', '640x256'):
     assert c.snap(fix) == before and '"Undo"' in o and 'DISABLED' in o.split('"Undo"')[1].split('\n')[0]
     # a picked picture for every selected line: down, shift is not scriptable, Ctrl-A is
     key = ['key 1']
-    gui(tmp, size, start + ['gadid %d' % PROGRAMS] + key + ['gadid %d' % PICK, 'wclick 40 60', 'enter', 'gadid %d' % REPLACE])
+    gui(tmp, size, start + ['gadid %d' % PROGRAMS] + key + ['gadid %d' % PICK, 'wclick 40 85', 'enter', 'gadid %d' % REPLACE])
     s = {size_of(n) for n in before}
-    assert len(s) == 1 and s != {wh(16)}, (size, s)
+    assert len(s) == 1 and s != {None}, (size, s)
     c.undo(fix, before)
     # "Make default": writes the file (makes the drawer), and the main window uses it at once
     os.environ['ICONSWAPGLOW_DEFAULTS'] = os.path.join(tmp, 'defs')
-    gui(tmp, size, start + key + ['gadid %d' % PICK, 'wclick 40 60', 'gadid 6', 'esc', 'gadid %d' % REPLACE])
+    gui(tmp, size, start + key + ['gadid %d' % PICK, 'wclick 40 85', 'gadid 6', 'esc', 'gadid %d' % REPLACE])
     d = open(os.path.join(tmp, 'defs', 'def_drawer.info'), 'rb').read()
     assert d == open(os.path.join(g, 'A.info'), 'rb').read() and {size_of(n + '.info') for n in 'ABC'} == {wh(40)}
     c.undo(fix, before)
     os.environ['ICONSWAPGLOW_DEFAULTS'] = '/nonexistent/x'
-    gui(tmp, size, start + key + ['gadid %d' % PICK, 'wclick 40 60', 'gadid 6', 'esc'])
+    gui(tmp, size, start + key + ['gadid %d' % PICK, 'wclick 40 85', 'gadid 6', 'esc'])
     assert not os.path.exists('/nonexistent')
     # the window with the default icons: fill, choose for a program, clear; a cleared default is gone from the list
     defs = os.environ['ICONSWAPGLOW_DEFAULTS'] = os.path.join(tmp, 'defs2'); rd = lambda *p: open(os.path.join(*p), 'rb').read()
     gui(tmp, size, ['gadid 19', 'expect Default icons', 'gadid 20', 'set 2 ' + g, 'expect Default icons', 'esc'])
     assert sorted(os.listdir(defs)) == ['def_drawer.info', 'def_tool.info'] and rd(defs, 'def_drawer.info') == rd(g, 'def_drawer.info')
-    gui(tmp, size, ['gadid 19', 'gadid 13', 'gadid 3', 'set 2 ' + g, 'wclick 130 60', 'enter', 'gadid 21'])
+    gui(tmp, size, ['gadid 19', 'gadid 13', 'gadid 3', 'expect Pick an icon', 'set 8 ' + g, 'set 3 ed', 'wclick 40 85', 'enter', 'gadid 21'])
     assert rd(defs, 'def_tool.info') == rd(g, 'Ed.info')
     gui(tmp, size, start[:2] + key + ['gadid 13', 'gadid 19', 'gadid 12', 'esc', 'wclick 60 100', 'gadid %d' % REPLACE])
     assert os.listdir(defs) == ['def_tool.info'] and c.snap(fix) == before
@@ -72,13 +72,29 @@ for size in ('800x600', '640x256'):
     base = ['gadid %d' % FIXCH, 'set 2 ' + gl, 'gadid %d' % ICONCH, 'set 2 ' + g]; new = 'wclick %d 110' % (int(size[:3]) and (700 if size[0] == '8' else 580))
     o = gui(tmp, size, base + ['dump', 'gadid %d' % TICKALL, 'gadid %d' % REPLACE]); z = c.snap(gl)
     assert 'total=2' in o and z['One.info'] == gb['One.info'] and z['Two.info'] != gb['Two.info']; c.undo(gl, gb)
-    gui(tmp, size, base + ['gadid 15', 'key 1', 'wclick 60 100', new, 'expect Pick an icon', 'wclick 40 60', 'enter', 'gadid %d' % REPLACE]); z = c.snap(gl)
+    gui(tmp, size, base + ['gadid 15', 'key 1', 'wclick 60 100', new, 'expect Pick an icon', 'wclick 40 85', 'enter', 'gadid %d' % REPLACE]); z = c.snap(gl)
     ch = [n for n in gb if z[n] != gb[n]]; assert len(ch) == 1 and c.parse(z[ch[0]])[1]['form'], ch
     gui(tmp, size, base[2:] + [new]); c.undo(gl, gb)
-    gui(tmp, size, base + ['gadid 15', 'wclick 60 100', new, 'wclick 40 60', 'enter', 'gadid %d' % REPLACE, new, 'expect Pick an icon', 'wclick 130 60', 'enter', 'gadid %d' % REPLACE])   # twice
+    gui(tmp, size, base + ['gadid 15', 'wclick 60 100', new, 'wclick 40 85', 'enter', 'gadid %d' % REPLACE, new, 'expect Pick an icon', 'wclick 130 85', 'enter', 'gadid %d' % REPLACE])   # twice
     assert c.snap(gl).keys() >= {'IconSwapGlow.undo1', 'IconSwapGlow.undo2'}; c.run(gl, 'UNDO'); c.undo(gl, gb)
-    # nothing chosen under Icons: the click asks for that first
-    gui(tmp, size, base[:2] + ['wclick 60 100', new, 'expect Where are the GlowIcons', 'set 2 ' + g, 'expect Pick an icon', 'esc'])
+    # nothing chosen under Icons: pictures from anywhere.  A plain one cannot be used, a drawer opens, a NewIcon becomes a GlowIcon
+    br = os.path.join(tmp, 'br'); pix = [i % 3 for i in range(30 * 20)]; pal = [1, 2, 3, 40, 50, 60, 7, 8, 9]
+    put(br, 'Deep/New.info', c.icon(3, tools=[b' ', b'S=1'] + c.newicon(30, 20, pal, pix))); put(br, 'Deep.info', c.icon(2, 33, 33, glow=6)); put(br, 'Plain.info', c.icon(3))
+    one = base[:2] + ['wclick 60 100', new, 'expect Pick an icon', 'set 8 ' + br]; do = ['gadid %d' % REPLACE]
+    changed = lambda: [z[n] for n in gb if z[n] != gb[n]]
+    gui(tmp, size, one + ['wclick 130 85', 'gadid 5', 'expect Pick an icon', 'gadid 6', 'expect Pick an icon', 'enter', 'expect Pick an icon', 'esc'] + do); assert c.snap(gl) == gb
+    gui(tmp, size, one + ['wclick 40 85', 'gadid 5'] + do); z = c.snap(gl); assert [c.face(d) for d in changed()] == [(33, 33)]; c.undo(gl, gb)       # the drawer's own icon
+    for go in (['gadid 9'], ['enter'], ['gadid 9', 'gadid 10', 'enter']):                 # Open, Return, and there again after Parent
+        gui(tmp, size, one + ['wclick 40 85'] + go + ['wclick 40 85', 'enter'] + do); z = c.snap(gl); d, = changed(); assert c.unglow(d) == ((30, 20), [(pix, pal, 0)])
+        assert b'IM1=' not in d and b'S=1' not in d; c.undo(gl, gb)
+    gui(tmp, size, one + ['set 8 /nonexistent', 'expect Pick an icon', 'gadid 5', 'gadid 11', 'gadid 10', 'esc'] + do); assert c.snap(gl) == gb
+    # a picture picked by browsing survives another collection; "Name has" works there too
+    gui(tmp, size, one + ['set 3 plai', 'wclick 130 85', 'gadid 5', 'expect Pick an icon', 'set 3 ', 'wclick 40 85', 'gadid 5'] + base[2:] + do); z = c.snap(gl)
+    assert (33, 33) in [c.face(d) for d in changed()]; c.undo(gl, gb)
+    # a NewIcon in the list: its own picture, when ticked
+    nl = os.path.join(tmp, 'nl'); put(nl, 'N.info', open(os.path.join(br, 'Deep/New.info'), 'rb').read()); nb = c.snap(nl); ns = ['gadid %d' % FIXCH, 'set 2 ' + nl, 'gadid %d' % PROGRAMS]
+    gui(tmp, size, ns + do); assert c.snap(nl) == nb
+    gui(tmp, size, ns + ['gadid %d' % TICKALL] + do); z = c.snap(nl); assert z['N.info'].startswith(nb['N.info']) and c.unglow(z['N.info']) == ((30, 20), [(pix, pal, 0)]); c.undo(nl, nb)
     # clean up: Cancel, then for real
     gui(tmp, size, fixg + ['gadid 23', 'expect neat rows', 'esc']); assert c.snap(g) == ga
     o = gui(tmp, size, fixg + ['gadid 23', 'gadid 1', 'dump']); assert c.snap(g) != ga and 'DISABLED' not in o.split('"Undo"')[1].split('\n')[0]

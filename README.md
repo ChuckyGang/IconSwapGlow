@@ -35,11 +35,20 @@ What an icon gets:
   one yourself, or pick a picture for it, if you want another.
 * Click the picture under **New** to choose another one, the same as
   **Pick icon...**
-* **Pick icon...** shows the collection as pictures. The one you choose is used
-  for all selected lines. Shift-click selects a range, Ctrl-click adds one line,
+* **Pick icon...** shows icons as pictures, in two views. **Collection** has those
+  you chose under **Icons**. **Disks and drawers** lets you walk through any disk:
+  double-click a drawer to look into it, **Parent** (or Backspace) goes back. Nothing
+  needs to be chosen under **Icons** for that. **Use this** also works on a drawer:
+  it takes the drawer's own icon. The picture you choose is used for all selected
+  lines. Shift-click selects a range, Ctrl-click adds one line,
   Ctrl-A selects all.
 * The space bar ticks and unticks the selected lines.
-* NewIcons are listed but not ticked, as they have colours already.
+* NewIcons are listed but not ticked, as they have colours already. When nothing
+  better is found they are offered their own picture, as a GlowIcon ("its NewIcon").
+
+Only the GlowIcon is copied. The icon keeps its old-style picture and its NewIcon, if
+it has one. A NewIcon can be the source too, in a collection or picked: it is turned
+into a GlowIcon with the same size and colours.
 
 ## Default icons
 
@@ -47,7 +56,7 @@ IconSwapGlow comes without icons of its own. You choose which ones are your
 defaults, and it remembers them:
 
 * **Defaults...** shows them, one for each kind. **Choose...** picks one from
-  the collection as pictures, **Clear** removes it.
+  pictures, **Clear** removes it.
 * **Fill the empty ones from...** looks through a drawer or disk, for example a
   Workbench with GlowIcons, and takes the default icons it has (`def_drawer`,
   `def_tool`...). The ones you have set already stay.
@@ -100,7 +109,7 @@ An icon file has room for two pictures: the GlowIcon, and an old-style one
 of AmigaOS 3.2, the old-style picture is only a dot, and Workbench 3.1 shows that
 as a little square.
 
-* **Replace** keeps the icon's old picture when the GlowIcon has only a dot.
+* **Replace** never changes the old-style picture, unless that is only a dot itself.
 * **For 3.1...** gives the GlowIcons on a disk that have only a dot a proper
   old-style picture. It takes the one of an old icon with the same name, from a
   drawer you choose. If there is none, or if you choose **Make it**, it makes one

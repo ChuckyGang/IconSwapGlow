@@ -51,6 +51,7 @@ void  text(Env *e, struct RastPort *rp, LONG pen, LONG x, LONG y, LONG w, const 
 /* The picture in the middle of an area of background colour. */
 void  draw_pic(Env *e, struct RastPort *rp, const Pic *p, LONG x, LONG y, LONG w, LONG h);
 Pic  *load_pic(const char *path);
+Pic  *load_pic_fmt(const char *path, UBYTE *fmt);          /* fmt: FMT_..., only if there is a picture */
 
 typedef struct {                         /* rows the owner draws */
     Env *e;

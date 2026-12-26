@@ -28,7 +28,8 @@ WHAT IT DOES
     another Workbench partition.
   - Gives icons without a match a default GlowIcon that you choose.
   - Lets you pick another icon from a window full of pictures, for many
-    icons at once.
+    icons at once.  You can walk through all your disks in it.
+  - Turns NewIcons into GlowIcons with the same picture.
   - Changes only the picture: position, window, tooltypes and default
     tool stay.
   - Exports the GlowIcons of a disk as a pack for your other Amigas:
@@ -67,6 +68,9 @@ HISTORY
       again. A match at the same place on the disk now goes first.
       The window lists GlowIcons too, not ticked, and a click on the new
       picture lets you choose another one.
+      Picking an icon: walk through all disks and drawers and see the icons.
+      Only the GlowIcon is copied now, the rest of the icon stays as it was.
+      NewIcons can be used as well: they are turned into GlowIcons.
       Undo needs much less memory after a large change.
  0.4  Replace keeps the old-style picture when the GlowIcon has only a dot.
       New: "For 3.1..." adds old-style pictures to GlowIcons.

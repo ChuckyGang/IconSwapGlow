@@ -70,6 +70,7 @@ static const char *how_text(const Item *t)
     case HOW_NAME:    return GS(MSG_HOW_NAME);
     case HOW_GENERIC: return GS(MSG_HOW_GENERIC);
     case HOW_PICKED:  return GS(MSG_HOW_PICKED);
+    case HOW_OWN:     return GS(MSG_HOW_OWN);
     }
     return GS(MSG_HOW_NONE);
 }
@@ -319,8 +320,6 @@ static void defaults(struct Gui *g)
             else if (!n) is_strlcpy(note, GS(MSG_FILLED_NONE), sizeof(note));
         } else {
             Coll *c;
-            if (!g->s->ncoll) choose_icons(g, FALSE);           /* pictures to choose from */
-            if (!g->s->ncoll) continue;
             c = pick_icon(g->e, g->s, type_kind((UBYTE)act), FALSE);
             if (!c) continue;
             n = swap_set_default(g->s, (UBYTE)act, c) ? 1 : -1;
@@ -512,8 +511,7 @@ static void click(struct Gui *g, WORD mx, WORD my, UWORD qual)
     k = g->px + g->pw + PAD;
     if (mx >= k && mx < k + g->pw && my >= g->py && my < g->py + g->ph) {      /* the new picture: choose another */
         if (g->cur < 0) { set_status(g, GS(MSG_SELECT_FIRST)); return; }
-        if (!g->s->ncoll) choose_icons(g, FALSE);            /* pictures to choose from */
-        if (g->s->ncoll) use_icon(g, FALSE);
+        use_icon(g, FALSE);
         return;
     }
     if (i < 0) return;

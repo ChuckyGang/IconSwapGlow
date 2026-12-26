@@ -223,16 +223,18 @@ void draw_pic(Env *e, struct RastPort *rp, const Pic *p, LONG x, LONG y, LONG w,
     mem_free(buf);
 }
 
-Pic *load_pic(const char *path)
+Pic *load_pic_fmt(const char *path, UBYTE *fmt)
 {
     ULONG len;
     Icon ic;
     Pic *p = NULL;
     UBYTE *d = plat_load(path, &len);
-    if (d && icon_parse(&ic, d, len)) p = icon_decode(&ic);
+    if (d && icon_parse(&ic, d, len) && (p = icon_decode(&ic)) != NULL) *fmt = ic.fmt;
     mem_free(d);
     return p;
 }
+
+Pic *load_pic(const char *path) { UBYTE f; return load_pic_fmt(path, &f); }
 
 /* ---- the list --------------------------------------------------------- */
 void list_draw(List_ *l)
