@@ -46,9 +46,10 @@ What an icon gets:
 * **Hide unticked** shows only the icons that will be changed, to check them before
   **Replace**. A line you untick there stays until the list is drawn anew, in case
   it was a mistake. **Tick all** and **Tick NewIcons** also tick hidden icons.
-* NewIcons are listed but not ticked, as they have colours already. When nothing
-  better is found they are offered their own picture, as a GlowIcon ("its NewIcon"). **Tick NewIcons** ticks
-  all of them in the list, and leaves the other ticks as they are.
+* NewIcons are listed but not ticked, as they have colours already. With
+  **Default if no match** off, one without a match is offered its own picture as a
+  GlowIcon ("its NewIcon"). **Tick NewIcons** ticks and selects all of them, so
+  that **Pick icon...** and **Use default** work on all at once.
 
 Only the GlowIcon is copied. The icon keeps its old-style picture and its NewIcon, if
 it has one. A NewIcon can be the source too, in a collection or picked: it is turned

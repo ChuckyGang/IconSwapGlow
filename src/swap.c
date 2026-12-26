@@ -407,6 +407,7 @@ void swap_match(Swap *s, UBYTE generic)
         it->how = HOW_NONE;
         it->coll = find_name(s, it->name, it->hash, it->type, it->path);
         if (it->coll) it->how = HOW_NAME;
+        else if ((generic & it->kind) && gen[it->type]) { it->coll = gen[it->type]; it->how = HOW_GENERIC; }
         else if (s->all && it->fmt == FMT_NEWICON) {          /* the picture it has already, as a GlowIcon */
             char full[IS_PATHLEN];
             is_join(full, sizeof(full), s->root, it->path);
@@ -414,7 +415,6 @@ void swap_match(Swap *s, UBYTE generic)
             it->coll = it->own;
             if (it->coll) it->how = HOW_OWN;
         }
-        else if ((generic & it->kind) && gen[it->type]) { it->coll = gen[it->type]; it->how = HOW_GENERIC; }
         if (it->coll != was) it->tick = it->coll && it->fmt == FMT_OLD;         /* NewIcons have colours: ask first */
     }
 }

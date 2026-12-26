@@ -173,6 +173,13 @@ static void buttons(struct Gui *g)
 static void redraw(struct Gui *g)
 {
     if (g->hide) make_rows(g);                              /* a line that is unticked by hand stays until now */
+    if (g->cur < 0 && g->l.total) {                         /* always a line to look at */
+        LONG i;
+        for (i = 0; i < g->l.total && !g->row[i]->sel; i++) ;
+        if (i >= g->l.total) i = 0;
+        g->cur = g->anchor = i;
+        g->row[i]->sel = 1;
+    }
     if (g->cur >= 0) list_show(&g->l, g->cur); else list_update(&g->l);
     preview(g);
     buttons(g);
@@ -631,7 +638,15 @@ static void gadget(struct Gui *g, struct Gadget *gad)
                 Item *t = g->s->item[i];
                 if ((t->kind & g->kinds) && t->fmt == FMT_NEWICON && !t->done) { set_tick(g, t, TRUE); n++; }
             }
-            ticked(g);
+            if (n) {                                         /* and selected: another picture is for all of them */
+                for (i = 0; i < (LONG)g->s->nitem; i++) {
+                    Item *t = g->s->item[i];
+                    t->sel = (t->kind & g->kinds) && t->fmt == FMT_NEWICON && !t->done;
+                }
+                if (g->hide) make_rows(g);
+                g->cur = -1;
+            }
+            redraw(g);
             if (!n) set_status(g, GS(MSG_NO_NEWICONS));
         }
         break;

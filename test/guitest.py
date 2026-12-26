@@ -96,8 +96,16 @@ for size in ('800x600', '640x256'):
     gui(tmp, size, ns + do); assert c.snap(nl) == nb
     put(nl, 'O.info', c.icon(3)); nb = c.snap(nl); tn = ['gadid 24']           # "Tick NewIcons": those and no others
     gui(tmp, size, base[:2] + tn + do); assert c.snap(gl) == gb
-    gui(tmp, size, ns + base[2:] + ['gadid 15'] + tn + do); z = c.snap(nl); assert z['O.info'] == nb['O.info'] and c.unglow(z['N.info']) == ((30, 20), [(pix, pal, 0)]); c.undo(nl, nb)
-    gui(tmp, size, ns + ['gadid %d' % TICKALL] + do); z = c.snap(nl); assert z['N.info'].startswith(nb['N.info']) and c.unglow(z['N.info']) == ((30, 20), [(pix, pal, 0)]); c.undo(nl, nb)
+    gui(tmp, size, ns + base[2:] + ['gadid 11', 'gadid 15'] + tn + do); z = c.snap(nl); assert z['O.info'] == nb['O.info'] and c.unglow(z['N.info']) == ((30, 20), [(pix, pal, 0)]); c.undo(nl, nb)
+    gui(tmp, size, ns + ['gadid 11', 'gadid %d' % TICKALL] + do); z = c.snap(nl); assert z['N.info'].startswith(nb['N.info']) and c.unglow(z['N.info']) == ((30, 20), [(pix, pal, 0)]); c.undo(nl, nb)
+    # the default goes before its own picture; all NewIcons are selected then, so one pick is for all
+    put(nl, 'N2.info', nb['N.info']); nb = c.snap(nl); gui(tmp, size, ns + base[2:] + ['gadid 15'] + tn + do); z = c.snap(nl)
+    assert [c.face(z[k]) for k in ('N.info', 'N2.info', 'O.info')] == [(30, 30), (30, 30), None]; c.undo(nl, nb)
+    for how in (new, 'gadid %d' % PICK):
+        gui(tmp, size, ns + ['gadid 25'] + tn + [how, 'expect Pick an icon', 'set 8 ' + br, 'wclick 40 85', 'gadid 5'] + do); z = c.snap(nl)
+        assert [c.face(z[k]) for k in ('N.info', 'N2.info', 'O.info')] == [(33, 33), (33, 33), (30, 30)]; c.undo(nl, nb)
+    os.remove(os.path.join(nl, 'N2.info')); nb = c.snap(nl)
+    gui(tmp, size, ns + [new, 'expect Pick an icon', 'esc'])                     # a line is always selected
     # "Hide unticked": only the ticked lines, "Tick NewIcons" brings hidden ones back, Replace does just those
     n = lambda *a: [int(x.split('total=')[1].split()[0]) for x in gui(tmp, size, list(a)).split('\n') if 'total=' in x][0]; hs = ns + base[2:]
     assert n(*hs, 'dump') == 2 and n(*hs, 'gadid 25', 'dump') == 1 and n(*hs, 'gadid 25', 'gadid 15', 'dump') <= 1 and n(*hs, 'gadid 25', 'gadid 25', 'dump') == 2
