@@ -57,7 +57,7 @@ MSG_CLI_SUM
 ;
 ; Shell help. %s = program name and version. Keep the key words.
 MSG_CLI_USAGE
-%s - gives old icons the picture of a GlowIcon\nIconSwapGlow <disk or drawer> FROM=<GlowIcons> [FROM2=<more>]    show what would change\nIconSwapGlow <disk or drawer> FROM=<GlowIcons> REPLACE           change it\nIconSwapGlow <disk or drawer> UNDO                               take the last change back\nIconSwapGlow <disk or drawer> EXPORT=<drawer>                    save its GlowIcons as a pack\nIconSwapGlow <disk or drawer> PLANAR [FROM=<old icons>]          give GlowIcons a picture for 3.1\nIconSwapGlow <disk or drawer> REMOVEGLOW [FROM=<old icons>]      back to plain icons, all kinds\nIconSwapGlow <disk or drawer> CLEANUP                            icons in neat rows in every drawer\nWhich icons: DRAWERS (default) PROGRAMS DOCUMENTS DISKS\nDEFAULTS: the default icon where no name matches. NEWICONS: replace NewIcons too.\nDefault icons are in ENVARC:IconSwapGlow: def_drawer, def_tool, def_project, def_disk.\nWithout arguments IconSwapGlow opens its window.\nhttps://github.com/ChuckyGang/IconSwapGlow\n
+%s - gives old icons the picture of a GlowIcon\nIconSwapGlow <disk or drawer> FROM=<GlowIcons> [FROM2=<more>]    show what would change\nIconSwapGlow <disk or drawer> FROM=<GlowIcons> REPLACE           change it\nIconSwapGlow <disk or drawer> UNDO                               take the last change back\nIconSwapGlow <disk or drawer> EXPORT=<drawer>                    save its GlowIcons as a pack\nIconSwapGlow <disk or drawer> PUTBACK=<pack>                     give the same icons those GlowIcons again\nIconSwapGlow <disk or drawer> PLANAR [FROM=<old icons>]          give GlowIcons a picture for 3.1\nIconSwapGlow <disk or drawer> REMOVEGLOW [FROM=<old icons>]      back to plain icons, all kinds\nIconSwapGlow <disk or drawer> CLEANUP                            icons in neat rows in every drawer\nWhich icons: DRAWERS (default) PROGRAMS DOCUMENTS DISKS\nDEFAULTS: the default icon where no name matches. NEWICONS: replace NewIcons too.\nDefault icons are in ENVARC:IconSwapGlow: def_drawer, def_tool, def_project, def_disk.\nWithout arguments IconSwapGlow opens its window.\nhttps://github.com/ChuckyGang/IconSwapGlow\n
 ;
 ;--------------------------------------------------------------------------
 ; Main window
@@ -235,9 +235,10 @@ MSG_FILLED
 MSG_FILLED_NONE
 No more def_ icons found there. Use "Choose..." to pick them yourself.
 ;
-; button: save all GlowIcons of a disk in a drawer, and its two windows
+; button: save all GlowIcons of a disk in a drawer, or put them back; and the
+; two windows for saving
 MSG_BTN_EXPORT
-Export...
+Pack...
 ;
 MSG_TITLE_EXPORT
 Export the GlowIcons of...
@@ -292,4 +293,21 @@ Clean up|Cancel
 ;
 MSG_TIDIED
 %lu icons moved.
+;
+; what the button Pack... asks
+MSG_PACK_ASK
+A pack is a drawer with the GlowIcons of a disk.\n\n"Export" saves one, for another Amiga or for later.\n"Put back" gives the icons that had a GlowIcon\nwhen the pack was made the same one again.\nOther icons are not changed.
+;
+; its three buttons, in this order, with | between them
+MSG_PACK_BTNS
+Export...|Put back...|Cancel
+;
+MSG_TITLE_PUT_BACK
+Where is the pack?
+;
+MSG_PUT_BACK
+%lu GlowIcons put back.
+;
+MSG_NO_LIST
+This drawer is not a pack, or the pack has no list\nof the icons it came from (made before version 0.5).\nYou can choose it under "Icons" and use "Replace".
 ;

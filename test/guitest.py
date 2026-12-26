@@ -55,14 +55,18 @@ for size in ('800x600', '640x256'):
     gui(tmp, size, start[:2] + key + ['gadid 13', 'gadid 19', 'gadid 12', 'esc', 'wclick 60 100', 'gadid %d' % REPLACE])
     assert os.listdir(defs) == ['def_tool.info'] and c.snap(fix) == before
     # export: from, to; the new drawer IconPack in a drawer that is not empty
-    gui(tmp, size, start[:2] + ['gadid 20', 'set 2 ' + g, 'set 2 ' + tmp])
-    assert sorted(c.snap(os.path.join(tmp, 'IconPack'))) == ['A.info', 'Ed.info', 'def_drawer.info', 'def_tool.info']
+    gui(tmp, size, start[:2] + ['gadid 20', 'gadid 1', 'set 2 ' + g, 'set 2 ' + tmp])
+    assert sorted(c.snap(os.path.join(tmp, 'IconPack'))) == ['A.info', 'Ed.info', 'IconSwapGlow.list', 'Original/def_tool.info', 'def_drawer.info', 'def_tool.info']
     # remove glow: Cancel changes nothing, "Make it" does it, and the icons are in the list then
     ga = c.snap(g); fixg = ['gadid %d' % FIXCH, 'set 2 ' + g]
     gui(tmp, size, fixg + ['gadid 22', 'expect ALL icons', 'esc']); assert c.snap(g) == ga
     o = gui(tmp, size, fixg + ['gadid 22', 'gadid 2', 'dump']); z = c.snap(g)
     assert all(b'FORM' not in z[n] for n in ga) and 'total=2' in o             # the two drawers
     gui(tmp, size, fixg + ['gadid %d' % UNDO]); assert c.snap(g) == ga
+    # there and back with that pack
+    gui(tmp, size, fixg + ['gadid 22', 'gadid 2']); assert c.snap(g) != ga
+    gui(tmp, size, fixg + ['gadid 20', 'expect Put back', 'gadid 2', 'set 2 ' + os.path.join(tmp, 'IconPack')]); z = c.snap(g)
+    assert all(z[n] == ga[n] for n in ga); gui(tmp, size, fixg + ['gadid %d' % UNDO]); gui(tmp, size, fixg + ['gadid %d' % UNDO]); assert c.snap(g) == ga
     # clean up: Cancel, then for real
     gui(tmp, size, fixg + ['gadid 23', 'expect neat rows', 'esc']); assert c.snap(g) == ga
     o = gui(tmp, size, fixg + ['gadid 23', 'gadid 1', 'dump']); assert c.snap(g) != ga and 'DISABLED' not in o.split('"Undo"')[1].split('\n')[0]

@@ -170,14 +170,15 @@ def synthetic():
         put(src, 'B/Ed.info', icon(3, 30, 30, glow=3)); put(src, 'A/Doc.info', icon(4, 20, 20, glow=5)); put(src, 'B/Doc.info', icon(4, 20, 20, glow=5))
         put(src, 'C/Doc.info', icon(4, 20, 20, glow=6)); put(src, 'Dr.info', icon(2, 21, 21, glow=8)); put(src, 'Plain.info', icon(2))
         put(src, 'S/def_drawer.info', icon(2, 40, 40, glow=9)); put(src, 'S/def_tool.info', icon(3, 40, 40, glow=9)); s0 = snap(src)
-        assert '7 GlowIcons' in run(src, 'EXPORT=' + pack, env=defs); z = snap(pack)
-        eds = [n for n in z if n.endswith('Ed.info')]; assert len(eds) == 1 and len(z) == 7, sorted(z)
-        assert {n for n in z if n not in eds} == {'A/Doc.info', 'B/Doc.info', 'C/Doc.info', 'Dr.info', 'S/def_tool.info', 'def_drawer.info'}
+        assert '8 GlowIcons' in run(src, 'EXPORT=' + pack, env=defs); z = snap(pack); lst = z.pop('IconSwapGlow.list')
+        eds = [n for n in z if n.endswith('Ed.info')]; assert len(eds) == 1 and len(z) == 8, sorted(z)
+        assert {n for n in z if n not in eds} == {'A/Doc.info', 'B/Doc.info', 'C/Doc.info', 'Dr.info', 'S/def_tool.info', 'S/def_drawer.info', 'def_drawer.info'}
+        assert lst.count(b'\n') == 1 + 8 and lst.count(b':') == 1, lst
         for n, d in z.items():
             k, p2 = parse(d); assert b'PASSWORD' not in d and b'Secret' not in d and not k['tools'] and not k['deftool'] and p2['form'], n
             assert k['pos'] == bytes([128, 0, 0, 0] * 2) and (k['type'] != 2 or k['drawer'] and k['d2'] == bytes(6)), (n, k)
         k, p2 = parse(z['def_drawer.info']); assert k['type'] == 2 and p2['size'][:4] == struct.pack('>HH', 50, 50)
-        run(src, 'EXPORT=' + pack, env=defs); assert snap(os.path.join(pack, 'IconPack')) == z and all(snap(pack)[n] == z[n] for n in z)
+        run(src, 'EXPORT=' + pack, env=defs); assert snap(os.path.join(pack, 'IconPack')) == {**z, 'IconSwapGlow.list': lst} and all(snap(pack)[n] == z[n] for n in z)
         run(src, 'EXPORT=' + pack); assert os.path.isdir(os.path.join(pack, 'IconPack2')) and snap(src) == s0
         run(src + '/B/Nothing', 'EXPORT=' + pack, rc=10); run(src, 'EXPORT=/nonexistent/a/b', rc=10)
         # GlowIcons with only a dot as planar picture
@@ -219,6 +220,20 @@ def synthetic():
         run(rg, 'REMOVEGLOW', 'FROM=' + olds); assert parse(snap(rg)['Full.info'])[1]['size'][:4] == struct.pack('>HH', 30, 20)
         p = os.path.join(rg, 'Full.info'); d = bytearray(open(p, 'rb').read()); d[58:66] = struct.pack('>II', 7, 8); open(p, 'wb').write(d)     # moved since
         run(rg, 'UNDO'); run(rg, 'UNDO'); d = bytearray(big); d[58:66] = struct.pack('>II', 7, 8); assert snap(rg) == {**b2, 'Full.info': bytes(d)}
+        # there and back: every icon its own GlowIcon again, and no plain one gets any
+        rt = os.path.join(tmp, 'rt'); rp = os.path.join(tmp, 'rp')
+        for i, n in enumerate(('Doc', 'A/Doc', 'B/Doc', 'B/C/Doc', 'def_drawer', 'S/def_drawer', 'S/def_harddisk', 'Same', 'A/Same', 'gone', 'P/IconSwapGlow/def_tool')):
+            put(rt, n + '.info', icon(2 if 'drawer' in n else 1 if 'disk' in n else 4, 20, 20, glow=30 if 'Same' in n else 20 + i, x=i, tools=[b'N=%d' % i]))
+        put(rt, 'C/Same.info', icon(4)); put(rt, 'C/Doc.info', icon(4)); b4 = snap(rt)
+        run(rt, 'PUTBACK=' + rp, rc=10); run(rt, 'PUTBACK=' + src, rc=10); run(rt, 'EXPORT=' + rp, env=defs); assert snap(rt) == b4
+        for bad in (['LIST'], ['REPLACE'], ['CLEANUP'], ['UNDO'], ['FROM=' + g]): run(rt, 'PUTBACK=' + rp, *bad, rc=10); assert snap(rt) == b4
+        run(rt, 'REMOVEGLOW'); assert 'back' in run(rt, 'PUTBACK=' + rp); z = snap(rt)
+        assert {n: z[n] for n in b4} == b4, [n for n in b4 if z[n] != b4[n]]
+        assert '0 GlowIcons' in run(rt, 'PUTBACK=' + rp); run(rt, 'UNDO'); os.remove(os.path.join(rt, 'gone.info')); run(rt, 'PUTBACK=' + rp); z = snap(rt)
+        assert 'gone.info' not in z and all(z[n] == b4[n] for n in b4 if n != 'gone.info')
+        # the ordinary way: the same place goes first, the maker's default is the default
+        run(rt, 'UNDO'); run(rt, 'FROM=' + rp, 'DOCUMENTS', 'REPLACE'); z = snap(rt); assert all(z[n + '.info'] == b4[n + '.info'] for n in ('Doc', 'A/Doc', 'B/Doc', 'B/C/Doc'))
+        put(rt, 'Zz.info', icon(2)); run(rt, 'FROM=' + rp, 'DEFAULTS', 'REPLACE'); assert parse(snap(rt)['Zz.info'])[1]['size'][:4] == struct.pack('>HH', 50, 50)
         # neat rows: nothing overlaps, drawers first, by name, inside the window; only places change
         td = os.path.join(tmp, 'td')
         def win(d, w, sx=0): d = bytearray(d); d[78+4:78+8] = struct.pack('>HH', w, 200); d[78+48:78+56] = struct.pack('>ii', sx, sx); return bytes(d)

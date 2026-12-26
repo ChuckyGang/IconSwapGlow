@@ -6,7 +6,7 @@
  *   [x] Drawers [ ] Programs ...
  *   the old icons, ticked = will be replaced   |  Now    New
  *   [Pick icon...] [Use default] [Tick all] [Untick all] [For 3.1...] [Clean up]
- *   [Replace] [Undo] [Remove glow] [Defaults...] [Export...] [About...]
+ *   [Replace] [Undo] [Remove glow] [Defaults...] [Pack...] [About...]
  *   status line
  */
 #ifdef ICONSWAPGLOW_HOST
@@ -357,12 +357,45 @@ static void replace(struct Gui *g)
     result(g, MSG_REPLACED, n, failed, err);
 }
 
+/* The icons of a pack back where they came from. */
+static void put_back(struct Gui *g)
+{
+    static char last[IS_PATHLEN];
+    char err[300], p[IS_PATHLEN], b[300];
+    ULONG failed;
+    LONG n;
+    BOOL stopped;
+    if (!g->s->root[0]) choose_fix(g);
+    if (!g->s->root[0]) return;
+    is_strlcpy(p, last, sizeof(p));
+    if (!pick_dir(g->e, GS(MSG_TITLE_PUT_BACK), p, sizeof(p))) return;
+    is_strlcpy(last, p, sizeof(last));
+    busy(g, TRUE);
+    n = swap_put_back(g->s, g->s->root, p, &failed, err, sizeof(err));
+    busy(g, FALSE);
+    stopped = g->s->stopped;
+    if (n < 0) {
+        if (err[0]) ask(g->l.w, err, GS(MSG_OK));
+        set_status(g, stopped ? GS(MSG_STOPPED) : "");
+        return;
+    }
+    if (n) rescan(g);
+    result(g, MSG_PUT_BACK, (ULONG)n, failed, err);
+    if (stopped) {
+        snprintf(b, sizeof(b), "%s %s", g->status, GS(MSG_STOPPED));
+        set_status(g, b);
+    }
+}
+
 static void export_pack(struct Gui *g)
 {
     static char last[IS_PATHLEN];
     char from[IS_PATHLEN], to[IS_PATHLEN], err[300], b[IS_PATHLEN + 300];
     ULONG failed;
     LONG n;
+    n = ask(g->l.w, GS(MSG_PACK_ASK), GS(MSG_PACK_BTNS));
+    if (n == 2) put_back(g);
+    if (n != 1) return;
     is_strlcpy(from, g->fix, sizeof(from));
     if (!pick_dir(g->e, GS(MSG_TITLE_EXPORT), from, sizeof(from))) return;
     is_strlcpy(to, last, sizeof(to));

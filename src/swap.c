@@ -183,6 +183,7 @@ static void look_at(struct Walk *w, const char *name)
             Coll *c = (Coll *)mem_alloc(sizeof(Coll));
             if (c && grow((void ***)&s->coll, s->ncoll, &s->acoll) && (c->path = keep(&s->cblocks, w->full)) != NULL) {
                 c->name = is_basename(c->path);
+                c->rel = c->path + strlen(w->full) - strlen(w->rel);
                 c->hash = is_hash(name);
                 c->crc = icon_piccrc(&ic);
                 c->type = ic.type;
@@ -313,18 +314,23 @@ static Coll *find_name(Swap *s, const char *name, ULONG hash, UBYTE type, const 
     for (c = s->bucket[hash & 255]; c; c = c->next) {
         if (c->hash != hash || c->type != type || is_stricmp(c->name, name)) continue;
         if (best && c->dir != best->dir) break;            /* the first collection wins */
+        if (path && !is_stricmp(c->rel, path)) return c;   /* the very same place */
         score = path ? same_parents(c->path, path) + 1 : 1;
         if (score > bs) { bs = score; best = c; }
     }
     return best;
 }
 
-/* The user's own default first, then what the collection has. */
+/* The user's own default first, then what the collection has: in a pack the
+ * defaults of its maker are at the top. */
 Coll *swap_generic(Swap *s, UBYTE type)
 {
     Coll *c = NULL;
     if (!type || type > ICT_TRASH) return NULL;
     if (s->def[type].path) return &s->def[type];
+    c = find_name(s, defname[type], is_hash(defname[type]), type, defname[type]);
+    if (c && !is_stricmp(c->rel, defname[type])) return c;
+    c = NULL;
     if (type == ICT_DISK) c = find_name(s, "def_harddisk.info", is_hash("def_harddisk.info"), type, NULL);
     return c ? c : find_name(s, defname[type], is_hash(defname[type]), type, NULL);
 }
@@ -936,13 +942,119 @@ static BOOL wanted(Swap *f, const Coll *c)
     return !twice;
 }
 
+/* The list in a pack, one line for every GlowIcon that was on the disk: its
+ * path, and after a colon (which no name can have) the file in the pack if
+ * that has another path. */
+#define PACK_LIST "IconSwapGlow.list"
+#define LIST_HEAD "IconSwapGlow list 1\n"
+
+/* Where it goes in the pack.  The user's own defaults have the top. */
+static void pack_path(const Swap *s, const Coll *c, char *buf)
+{
+    UBYTE t;
+    buf[0] = 0;
+    for (t = 1; t <= ICT_TRASH; t++) if (s->def[t].path && !is_stricmp(c->rel, defname[t])) is_strlcpy(buf, "Original/", IS_PATHLEN);
+    is_strlcat(buf, c->rel, IS_PATHLEN);
+}
+
+static BOOL write_list(const Swap *s, Swap *f, const char *to, char *path, char *tmp)
+{
+    ULONG i, size = sizeof(LIST_HEAD), n;
+    char *d;
+    BOOL ok;
+    for (i = 0; i < f->ncoll; i++) size += 2 * strlen(f->coll[i]->rel) + 2 * IS_NAMELEN;
+    /* another copy of the picture can have a longer path than the icon */
+    size += f->ncoll * 32;
+    d = (char *)mem_alloc(size + IS_PATHLEN);
+    if (!d) return FALSE;
+    strcpy(d, LIST_HEAD);
+    n = strlen(d);
+    for (i = 0; i < f->ncoll; i++) {
+        const Coll *c = f->coll[i], *o = c;
+        if (is_default(c->rel, c->name)) continue;
+        if (!wanted(f, c))                                  /* then the first one like it is there */
+            for (o = f->bucket[c->hash & 255]; o != c; o = o->next)
+                if (o->hash == c->hash && o->type == c->type && o->crc == c->crc && !is_stricmp(o->name, c->name)) break;
+        pack_path(s, o, tmp);
+        if (n + strlen(c->rel) + strlen(tmp) + 3 > size) {   /* long paths: more room */
+            char *m = (char *)mem_alloc(size * 2 + 2 * IS_PATHLEN);
+            if (!m) { mem_free(d); return FALSE; }
+            memcpy(m, d, n);
+            mem_free(d);
+            d = m;
+            size = size * 2 + IS_PATHLEN;
+        }
+        strcpy(d + n, c->rel); n += strlen(c->rel);
+        if (strcmp(c->rel, tmp)) { d[n++] = ':'; strcpy(d + n, tmp); n += strlen(tmp); }
+        d[n++] = '\n';
+    }
+    is_join(path, IS_PATHLEN, to, PACK_LIST);
+    ok = plat_save(path, (const UBYTE *)d, n);
+    mem_free(d);
+    return ok;
+}
+
+LONG swap_put_back(Swap *s, const char *root, const char *pack, ULONG *failed, char *err, ULONG errsize)
+{
+    Swap *f = (Swap *)mem_alloc(sizeof(Swap));
+    char *path = (char *)mem_alloc(IS_PATHLEN), *list = NULL;
+    LONG n = -1;
+    ULONG i, k, m, len;
+    *failed = 0; err[0] = 0;
+    s->stopped = FALSE;
+    if (!f || !path) { plat_error(err, errsize); goto out; }
+    f->progress = s->progress;
+    f->ud = s->ud;
+    is_join(path, IS_PATHLEN, pack, PACK_LIST);
+    if (!plat_exists(path)) { is_strlcpy(err, GS(MSG_NO_LIST), errsize); goto out; }
+    list = (char *)plat_load(path, &len);
+    if (!list) { why(err, errsize, path, NULL); goto out; }
+    i = strlen(LIST_HEAD);
+    if (len < i || memcmp(list, LIST_HEAD, i)) { is_strlcpy(err, GS(MSG_NO_LIST), errsize); goto out; }
+    for (; i < len; i = k + 1) {
+        Coll *c;
+        const char *file;
+        for (k = i; k < len && list[k] != '\n'; k++) ;
+        if (k == len) break;                                 /* cut off */
+        list[k] = 0;
+        file = list + i;
+        for (m = i; m < k; m++) if (list[m] == ':') { list[m] = 0; file = list + m + 1; break; }
+        if (!list[i] || strlen(pack) + strlen(file) + 2 > IS_PATHLEN) continue;
+        is_join(path, IS_PATHLEN, pack, file);
+        c = (Coll *)mem_alloc(sizeof(Coll));
+        if (!c || !grow((void ***)&f->coll, f->ncoll, &f->acoll)) { mem_free(c); plat_error(err, errsize); goto out; }
+        f->coll[f->ncoll++] = c;
+        c->path = keep(&f->cblocks, path);
+        if (!c->path) { plat_error(err, errsize); goto out; }
+        c->rel = list + i;
+        c->name = is_basename(c->rel);
+        c->hash = is_hash(c->name);
+    }
+    if (!swap_scan(f, root)) { why(err, errsize, root, NULL); goto out; }
+    if (f->stopped) goto out;
+    make_buckets(f);
+    for (i = 0; i < f->nitem; i++) {
+        Item *t = f->item[i];
+        Coll *c;
+        for (c = f->bucket[t->hash & 255]; c; c = c->next)
+            if (c->hash == t->hash && !is_stricmp(c->rel, t->path)) break;
+        t->coll = c;
+        t->tick = c != NULL;
+    }
+    n = (LONG)swap_apply(f, 0xFF, failed, err, errsize);
+out:
+    if (f) { s->stopped = f->stopped; swap_free(f); }
+    mem_free(f); mem_free(path); mem_free(list);
+    return n;
+}
+
 LONG swap_export(Swap *s, const char *from, char *to, ULONG tosize, ULONG *failed, char *err, ULONG errsize)
 {
     Swap *f = (Swap *)mem_alloc(sizeof(Swap));
     char *dst = (char *)mem_alloc(IS_PATHLEN), *last = (char *)mem_alloc(IS_PATHLEN);
     BOOL used = FALSE;
     LONG n = -1;
-    ULONG i, top, start;
+    ULONG i, start;
     UBYTE t;
     *failed = 0;
     err[0] = 0;
@@ -970,21 +1082,18 @@ LONG swap_export(Swap *s, const char *from, char *to, ULONG tosize, ULONG *faile
         is_join(dst, IS_PATHLEN, to, defname[t]);
         if (export_one(s->def[t].path, t, dst, start, last, err, errsize)) n++; else (*failed)++;
     }
-    top = strlen(from);
     make_buckets(f);
     for (i = 0; i < f->ncoll; i++) {
         Coll *c = f->coll[i];
-        const char *rel = c->path + top;
-        if (*rel == '/') rel++;
-        for (t = 1; t <= ICT_TRASH; t++)                    /* the user's default replaces it */
-            if (s->def[t].path && (!is_stricmp(c->name, defname[t]) ||
-                (t == ICT_DISK && !is_stricmp(c->name, "def_harddisk.info")))) break;
-        if (t <= ICT_TRASH || !wanted(f, c)) continue;
+        char rel[IS_PATHLEN];
+        if (is_default(c->rel, c->name) || !wanted(f, c)) continue;     /* the defaults are in it already */
+        pack_path(s, c, rel);
         if (strlen(to) + strlen(rel) + 2 > IS_PATHLEN) { (*failed)++; continue; }
         is_join(dst, IS_PATHLEN, to, rel);
         if (export_one(c->path, c->type, dst, start, last, err, errsize)) n++; else (*failed)++;
         if (s->progress && !s->progress(s->ud, rel, (ULONG)n)) { s->stopped = TRUE; break; }
     }
+    if (!s->stopped && !write_list(s, f, to, dst, last)) { why(err, errsize, PACK_LIST, NULL); (*failed)++; }
 out:
     if (n < 0 && !err[0] && !s->stopped) plat_error(err, errsize);
     if (f) { swap_free(f); mem_free(f); }

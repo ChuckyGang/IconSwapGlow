@@ -134,8 +134,14 @@ ULONG icon_piccrc(const Icon *ic);
 struct Swap;
 /* All GlowIcons below from, and the user's default icons, into a drawer:
  * `to` if it is new or empty, else a new drawer IconPack in it (then `to`
- * is changed to that).  Returns how many, -1 = nothing done, see err. */
+ * is changed to that).  Returns how many, -1 = nothing done, see err.
+ * A list in it says which icons had which GlowIcon, for swap_put_back. */
 LONG swap_export(struct Swap *s, const char *from, char *to, ULONG tosize, ULONG *failed, char *err, ULONG errsize);
+
+/* Give the icons below root that had a GlowIcon when the pack was made that
+ * same one again, and no others.  Those that are gone, or are GlowIcons now,
+ * are passed over. */
+LONG swap_put_back(struct Swap *s, const char *root, const char *pack, ULONG *failed, char *err, ULONG errsize);
 
 /* ---- swap.c --------------------------------------------------------------- */
 #define K_DRAWERS   1
@@ -147,6 +153,7 @@ UBYTE type_kind(UBYTE type);             /* K_..., 0 = none of them */
 typedef struct Coll {                    /* a GlowIcon to take a picture from */
     char *path;                          /* full path */
     const char *name;                    /* the file name in it */
+    const char *rel;                     /* below the collection's drawer */
     ULONG hash, crc;
     UBYTE type, dir;                     /* dir = which collection */
     struct Coll *next;                   /* same bucket, in the order found */

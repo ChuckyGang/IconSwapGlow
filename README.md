@@ -60,7 +60,7 @@ With a default set you do not need a collection at all. Without one, the
 
 ## Exporting a pack
 
-**Export...** saves all GlowIcons of a disk or drawer in a drawer of their own, to
+**Pack...** and then **Export...** saves all GlowIcons of a disk or drawer in a drawer of their own, to
 use on another Amiga: choose that drawer under **Icons** there. First choose
 where the icons are, then where to save them. IconSwapGlow never writes over
 anything: if the drawer you choose is not empty, it makes a new drawer `IconPack`
@@ -68,8 +68,22 @@ in it.
 
 A pack holds icon files only, no programs or documents. Tooltypes, default
 tools, positions and window sizes are left out, so nothing private goes along.
-Your default icons are in it too, as `def_drawer.info` and so on. An icon that is
+Your default icons are at the top of it, as `def_drawer.info` and so on. An icon that is
 there many times with the same name and picture is saved once.
+
+### Putting them back
+
+**Pack...** and then **Put back...** gives the icons under **Fix** the GlowIcons of
+a pack again: only the icons that had one when the pack was made, and each the
+same one. So you can export a disk, use **Remove glow**, and go back later. Keep the
+pack on another disk, or **Remove glow** takes the GlowIcons out of the pack too.
+
+Choose the same disk or drawer under **Fix** as you exported. Icons that are gone,
+or that have a GlowIcon already, are passed over. An icon that had only a dot as
+old-style picture keeps the better one it got.
+
+This uses the file `IconSwapGlow.list` in the pack. It names every GlowIcon that
+was on the disk, so delete it if you give the pack to someone else.
 
 The pictures still belong to those who drew them: the icons of AmigaOS, for
 example, are not free to pass on. Ask before you publish a pack.
@@ -146,6 +160,7 @@ IconSwapGlow SYS: FROM=Work:GlowIcons                     show what would change
 IconSwapGlow SYS: FROM=Work:GlowIcons DEFAULTS REPLACE    change it
 IconSwapGlow SYS: UNDO                                    take the last change back
 IconSwapGlow SYS: EXPORT=Work:MyPack                      save its GlowIcons as a pack
+IconSwapGlow SYS: PUTBACK=Work:MyPack                     give the same icons those again
 IconSwapGlow SYS: PLANAR FROM=Work:OldIcons               old-style pictures for 3.1
 IconSwapGlow SYS: REMOVEGLOW                              back to plain icons
 IconSwapGlow SYS: CLEANUP                                 icons in neat rows in every drawer
