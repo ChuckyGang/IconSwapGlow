@@ -201,7 +201,7 @@ static void look_at(struct Walk *w, const char *name)
             icon_size(&ic, &t->w, &t->h, &t->win);
             s->item[s->nitem++] = t;
         } else if (type_kind(ic.type)) { mem_free(t); w->nomem = TRUE; }
-    } else if (w->what == W_SCAN && (ic.fmt == FMT_GLOW || ic.fmt == FMT_TRUECOL)) {
+    } else if (w->what == W_SCAN && (ic.fmt == FMT_TRUECOL || (ic.fmt == FMT_GLOW && !s->all))) {
         s->nglow++;
     } else if (type_kind(ic.type) && (w->what == W_SCAN || (ic.fmt == FMT_GLOW &&
                (w->what == W_STRIP ? !is_default(w->rel, name) : !icon_has_planar(&ic))))) {
@@ -212,6 +212,7 @@ static void look_at(struct Walk *w, const char *name)
             t->type = ic.type;
             t->kind = type_kind(ic.type);
             t->fmt = ic.fmt;
+            if (w->what == W_SCAN && ic.fmt == FMT_GLOW) s->nglow++;
             s->item[s->nitem++] = t;
         } else { mem_free(t); w->nomem = TRUE; }
     }

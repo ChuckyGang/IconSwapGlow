@@ -4,7 +4,7 @@
  *   Fix    <disk or drawer>              [Choose...]
  *   Icons  <drawers with GlowIcons>      [Choose...] [Add...]
  *   [x] Drawers [ ] Programs ...
- *   the old icons, ticked = will be replaced   |  Now    New
+ *   the icons, ticked = will be replaced   |  Now    New
  *   [Pick icon...] [Use default] [Tick all] [Untick all] [For 3.1...] [Clean up]
  *   [Replace] [Undo] [Remove glow] [Defaults...] [Pack...] [About...]
  *   status line
@@ -50,12 +50,12 @@ static void set_status(struct Gui *g, const char *s)
 static void show_counts(struct Gui *g)
 {
     char b[200];
-    LONG i, t = 0, sel = 0, have = 0;
+    LONG i, t = 0, sel = 0, have = 0, glow = 0;
     ULONG n;
-    for (i = 0; i < g->l.total; i++) { t += g->row[i]->tick; sel += g->row[i]->sel; have += g->row[i]->coll != NULL; }
+    for (i = 0; i < g->l.total; i++) { t += g->row[i]->tick; sel += g->row[i]->sel; have += g->row[i]->coll != NULL; glow += g->row[i]->fmt == FMT_GLOW; }
     if (!g->s->root[0]) { set_status(g, GS(MSG_HELP_FIX)); return; }
     if (!g->s->ncoll && g->l.total && !have) { set_status(g, GS(MSG_HELP_ICONS)); return; }
-    snprintf(b, sizeof(b), GS(MSG_COUNTS), (unsigned long)g->l.total, (unsigned long)t, (unsigned long)g->s->nglow);
+    snprintf(b, sizeof(b), GS(MSG_COUNTS), (unsigned long)(g->l.total - glow), (unsigned long)t, (unsigned long)g->s->nglow);
     n = strlen(b);
     if (sel > 1 && n < sizeof(b) - 2) { b[n++] = ' '; snprintf(b + n, sizeof(b) - n, GS(MSG_COUNT_SEL), (unsigned long)sel); }
     set_status(g, b);
@@ -65,6 +65,7 @@ static void show_counts(struct Gui *g)
 static const char *how_text(const Item *t)
 {
     if (t->done) return GS(MSG_HOW_DONE);
+    if (t->fmt == FMT_GLOW && !t->tick && t->how != HOW_PICKED) return GS(MSG_HOW_GLOW);
     switch (t->how) {
     case HOW_NAME:    return GS(MSG_HOW_NAME);
     case HOW_GENERIC: return GS(MSG_HOW_GENERIC);
@@ -271,12 +272,13 @@ static void choose_icons(struct Gui *g, BOOL add)
     redraw(g);
 }
 
-/* A picture for every selected line. */
+/* A picture for every selected line.  One that was replaced already can be
+ * given another. */
 static void use_icon(struct Gui *g, BOOL generic)
 {
     LONG i, n = 0, missing = 0;
     Coll *c = NULL;
-    for (i = 0; i < g->l.total; i++) if (g->row[i]->sel && !g->row[i]->done) n++;
+    for (i = 0; i < g->l.total; i++) if (g->row[i]->sel && (!generic || !g->row[i]->done)) n++;
     if (!n) { set_status(g, GS(MSG_SELECT_FIRST)); return; }
     if (!generic) {
         c = pick_icon(g->e, g->s, g->cur >= 0 ? g->row[g->cur]->kind : K_DRAWERS, TRUE);
@@ -285,11 +287,12 @@ static void use_icon(struct Gui *g, BOOL generic)
     }
     for (i = 0; i < g->l.total; i++) {
         Item *t = g->row[i];
-        if (!t->sel || t->done) continue;
+        if (!t->sel || (t->done && generic)) continue;
         if (generic) c = swap_generic(g->s, t->type);
         if (!c) { missing++; continue; }
         t->coll = c;
         t->how = HOW_PICKED;
+        if (t->done) { t->done = 0; t->fmt = FMT_GLOW; }
         t->tick = 1;
     }
     redraw(g);
@@ -506,6 +509,13 @@ static void click(struct Gui *g, WORD mx, WORD my, UWORD qual)
 {
     LONG i = list_at(&g->l, mx, my), k;
     Item *t;
+    k = g->px + g->pw + PAD;
+    if (mx >= k && mx < k + g->pw && my >= g->py && my < g->py + g->ph) {      /* the new picture: choose another */
+        if (g->cur < 0) { set_status(g, GS(MSG_SELECT_FIRST)); return; }
+        if (!g->s->ncoll) choose_icons(g, FALSE);            /* pictures to choose from */
+        if (g->s->ncoll) use_icon(g, FALSE);
+        return;
+    }
     if (i < 0) return;
     t = g->row[i];
     if (mx < g->l.x + g->l.rowh + 6) {                       /* the box: also for all selected lines */
@@ -586,7 +596,10 @@ static void gadget(struct Gui *g, struct Gadget *gad)
     case G_PICK:       use_icon(g, FALSE); break;
     case G_USEGENERIC: use_icon(g, TRUE); break;
     case G_TICKALL: case G_UNTICKALL:
-        for (i = 0; i < g->l.total; i++) set_tick(g, g->row[i], gad->GadgetID == G_TICKALL);
+        for (i = 0; i < g->l.total; i++) {
+            BOOL on = gad->GadgetID == G_TICKALL;            /* GlowIcons only one by one, or when picked */
+            if (!on || g->row[i]->fmt != FMT_GLOW || g->row[i]->how == HOW_PICKED) set_tick(g, g->row[i], on);
+        }
         list_draw(&g->l);
         show_counts(g);
         break;
@@ -675,6 +688,7 @@ int gui_run(void)
     if (!g->s || !g->e) goto out;
     swap_init(g->s);
     g->s->progress = progress;
+    g->s->all = TRUE;
     g->s->ud = g;
     g->kinds = K_DRAWERS;
     g->generic = TRUE;

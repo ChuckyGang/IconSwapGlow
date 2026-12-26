@@ -160,7 +160,7 @@ typedef struct Coll {                    /* a GlowIcon to take a picture from */
 } Coll;
 
 enum { HOW_NONE, HOW_NAME, HOW_GENERIC, HOW_PICKED };
-typedef struct {                         /* an icon that is not a GlowIcon */
+typedef struct {                         /* an icon that can get a picture */
     char *path;                          /* relative to the root */
     const char *name;
     ULONG hash;
@@ -180,6 +180,7 @@ typedef struct Swap {
     Item **item; ULONG nitem, aitem;
     ULONG nglow, nbad;                   /* GlowIcons already / unreadable */
     BOOL  stopped;
+    BOOL  all;                           /* swap_scan: GlowIcons into the list too, never ticked by themselves */
     BOOL  planar;                        /* swap_apply: only add planar pictures */
     BOOL  strip;                         /* swap_apply: take the GlowIcon out */
     /* called often; FALSE = stop */

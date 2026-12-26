@@ -65,6 +65,8 @@ HISTORY
       New: "Clean up" puts the icons in every drawer in neat rows.
       Packs: "Put back" gives the icons that had a GlowIcon the same one
       again. A match at the same place on the disk now goes first.
+      The window lists GlowIcons too, not ticked, and a click on the new
+      picture lets you choose another one.
       Undo needs much less memory after a large change.
  0.4  Replace keeps the old-style picture when the GlowIcon has only a dot.
       New: "For 3.1..." adds old-style pictures to GlowIcons.

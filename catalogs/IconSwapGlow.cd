@@ -311,3 +311,7 @@ MSG_PUT_BACK
 MSG_NO_LIST
 This drawer is not a pack, or the pack has no list\nof the icons it came from (made before version 0.5).\nYou can choose it under "Icons" and use "Replace".
 ;
+; in the list: this icon is fine already
+MSG_HOW_GLOW
+is a GlowIcon
+;

@@ -27,9 +27,14 @@ What an icon gets:
 | default icon | nothing has the name, so it gets the default icon for its kind |
 | picked | you chose the picture |
 | nothing found | left alone |
+| is a GlowIcon | left alone, unless you tick it |
 
 * **Drawers, Programs, Documents, Disks** decide which icons are listed.
 * **Default if no match** turns the default icon on or off.
+* GlowIcons are listed too, but never ticked for you, also not by **Tick all**. Tick
+  one yourself, or pick a picture for it, if you want another.
+* Click the picture under **New** to choose another one, the same as
+  **Pick icon...**
 * **Pick icon...** shows the collection as pictures. The one you choose is used
   for all selected lines. Shift-click selects a range, Ctrl-click adds one line,
   Ctrl-A selects all.

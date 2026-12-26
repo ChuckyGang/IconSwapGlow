@@ -67,6 +67,18 @@ for size in ('800x600', '640x256'):
     gui(tmp, size, fixg + ['gadid 22', 'gadid 2']); assert c.snap(g) != ga
     gui(tmp, size, fixg + ['gadid 20', 'expect Put back', 'gadid 2', 'set 2 ' + os.path.join(tmp, 'IconPack')]); z = c.snap(g)
     assert all(z[n] == ga[n] for n in ga); gui(tmp, size, fixg + ['gadid %d' % UNDO]); gui(tmp, size, fixg + ['gadid %d' % UNDO]); assert c.snap(g) == ga
+    # GlowIcons are in the list, but only change when asked: Tick all leaves them, the box and a click on "New" do not
+    gl = os.path.join(tmp, 'gl'); put(gl, 'One.info', c.icon(2, 20, 20, glow=9)); put(gl, 'Two.info', c.icon(2)); gb = c.snap(gl)
+    base = ['gadid %d' % FIXCH, 'set 2 ' + gl, 'gadid %d' % ICONCH, 'set 2 ' + g]; new = 'wclick %d 110' % (int(size[:3]) and (700 if size[0] == '8' else 580))
+    o = gui(tmp, size, base + ['dump', 'gadid %d' % TICKALL, 'gadid %d' % REPLACE]); z = c.snap(gl)
+    assert 'total=2' in o and z['One.info'] == gb['One.info'] and z['Two.info'] != gb['Two.info']; c.undo(gl, gb)
+    gui(tmp, size, base + ['gadid 15', 'key 1', 'wclick 60 100', new, 'expect Pick an icon', 'wclick 40 60', 'enter', 'gadid %d' % REPLACE]); z = c.snap(gl)
+    ch = [n for n in gb if z[n] != gb[n]]; assert len(ch) == 1 and c.parse(z[ch[0]])[1]['form'], ch
+    gui(tmp, size, base[2:] + [new]); c.undo(gl, gb)
+    gui(tmp, size, base + ['gadid 15', 'wclick 60 100', new, 'wclick 40 60', 'enter', 'gadid %d' % REPLACE, new, 'expect Pick an icon', 'wclick 130 60', 'enter', 'gadid %d' % REPLACE])   # twice
+    assert c.snap(gl).keys() >= {'IconSwapGlow.undo1', 'IconSwapGlow.undo2'}; c.run(gl, 'UNDO'); c.undo(gl, gb)
+    # nothing chosen under Icons: the click asks for that first
+    gui(tmp, size, base[:2] + ['wclick 60 100', new, 'expect Where are the GlowIcons', 'set 2 ' + g, 'expect Pick an icon', 'esc'])
     # clean up: Cancel, then for real
     gui(tmp, size, fixg + ['gadid 23', 'expect neat rows', 'esc']); assert c.snap(g) == ga
     o = gui(tmp, size, fixg + ['gadid 23', 'gadid 1', 'dump']); assert c.snap(g) != ga and 'DISABLED' not in o.split('"Undo"')[1].split('\n')[0]
