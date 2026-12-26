@@ -72,6 +72,7 @@ HISTORY
       Only the GlowIcon is copied now, the rest of the icon stays as it was.
       NewIcons can be used as well: they are turned into GlowIcons.
       "Tick NewIcons" ticks all NewIcons in the list.
+      "Hide unticked" shows only the icons that will be changed.
       Undo needs much less memory after a large change.
  0.4  Replace keeps the old-style picture when the GlowIcon has only a dot.
       New: "For 3.1..." adds old-style pictures to GlowIcons.

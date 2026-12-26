@@ -43,6 +43,9 @@ What an icon gets:
   lines. Shift-click selects a range, Ctrl-click adds one line,
   Ctrl-A selects all.
 * The space bar ticks and unticks the selected lines.
+* **Hide unticked** shows only the icons that will be changed, to check them before
+  **Replace**. A line you untick there stays until the list is drawn anew, in case
+  it was a mistake. **Tick all** and **Tick NewIcons** also tick hidden icons.
 * NewIcons are listed but not ticked, as they have colours already. When nothing
   better is found they are offered their own picture, as a GlowIcon ("its NewIcon"). **Tick NewIcons** ticks
   all of them in the list, and leaves the other ticks as they are.

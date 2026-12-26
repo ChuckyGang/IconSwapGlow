@@ -338,3 +338,7 @@ Tick NewIcons
 MSG_NO_NEWICONS
 There are no NewIcons in the list.
 ;
+; a tick box: show only the icons that will be changed
+MSG_HIDE
+Hide unticked
+;

@@ -98,6 +98,12 @@ for size in ('800x600', '640x256'):
     gui(tmp, size, base[:2] + tn + do); assert c.snap(gl) == gb
     gui(tmp, size, ns + base[2:] + ['gadid 15'] + tn + do); z = c.snap(nl); assert z['O.info'] == nb['O.info'] and c.unglow(z['N.info']) == ((30, 20), [(pix, pal, 0)]); c.undo(nl, nb)
     gui(tmp, size, ns + ['gadid %d' % TICKALL] + do); z = c.snap(nl); assert z['N.info'].startswith(nb['N.info']) and c.unglow(z['N.info']) == ((30, 20), [(pix, pal, 0)]); c.undo(nl, nb)
+    # "Hide unticked": only the ticked lines, "Tick NewIcons" brings hidden ones back, Replace does just those
+    n = lambda *a: [int(x.split('total=')[1].split()[0]) for x in gui(tmp, size, list(a)).split('\n') if 'total=' in x][0]; hs = ns + base[2:]
+    assert n(*hs, 'dump') == 2 and n(*hs, 'gadid 25', 'dump') == 1 and n(*hs, 'gadid 25', 'gadid 15', 'dump') <= 1 and n(*hs, 'gadid 25', 'gadid 25', 'dump') == 2
+    assert n(*hs, 'gadid 25', 'gadid 24', 'dump') == 2 and n(*hs, 'gadid 25', 'gadid 15', 'gadid %d' % TICKALL, 'dump') == 2
+    gui(tmp, size, hs + ['gadid 25', 'gadid 15', 'gadid 24', 'key 1', 'wclick 60 100'] + do); assert c.snap(nl)['O.info'] == nb['O.info']
+    gui(tmp, size, hs + ['gadid 25', 'gadid 15', 'gadid 24'] + do); z = c.snap(nl); assert z['O.info'] == nb['O.info'] and z['N.info'] != nb['N.info']; c.run(nl, 'UNDO')
     # clean up: Cancel, then for real
     gui(tmp, size, fixg + ['gadid 23', 'expect neat rows', 'esc']); assert c.snap(g) == ga
     o = gui(tmp, size, fixg + ['gadid 23', 'gadid 1', 'dump']); assert c.snap(g) != ga and 'DISABLED' not in o.split('"Undo"')[1].split('\n')[0]

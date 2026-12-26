@@ -5,6 +5,7 @@
  *   Icons  <drawers with GlowIcons>      [Choose...] [Add...]
  *   [x] Drawers [ ] Programs ...
  *   the icons, ticked = will be replaced   |  Now    New
+ *                                          |  [ ] Hide unticked
  *   [Pick icon...] [Use default] [Tick all] [Tick NewIcons] [Untick all] [For 3.1...] [Clean up]
  *   [Replace] [Undo] [Remove glow] [Defaults...] [Pack...] [About...]
  *   status line
@@ -21,17 +22,18 @@
 
 enum { G_SCROLL = 1, G_FIX, G_FIXCHOOSE, G_ICONS, G_ICONSCHOOSE, G_ICONSADD,
        G_DRAWERS, G_PROGRAMS, G_DOCUMENTS, G_DISKS, G_GENERIC,
-       G_PICK, G_USEGENERIC, G_TICKALL, G_UNTICKALL, G_REPLACE, G_UNDO, G_ABOUT, G_DEFAULTS, G_EXPORT, G_PLANAR, G_REMOVE, G_TIDY, G_TICKNEW };
+       G_PICK, G_USEGENERIC, G_TICKALL, G_UNTICKALL, G_REPLACE, G_UNDO, G_ABOUT, G_DEFAULTS, G_EXPORT, G_PLANAR, G_REMOVE, G_TIDY, G_TICKNEW, G_HIDE };
 
 struct Gui {
     Env  *e;
     Swap *s;
     List_ l;
-    struct Gadget *gl, *g_fix, *g_icons, *g_gad[G_TICKNEW + 1];
+    struct Gadget *gl, *g_fix, *g_icons, *g_gad[G_HIDE + 1];
     Item **row;                         /* the icons of the chosen kinds */
     LONG  cur, anchor;
     UBYTE kinds;
     BOOL  generic, quit;
+    BOOL  hide;                         /* only the ticked ones in the list */
     char  fix[IS_PATHLEN], dir[MAXDIRS][IS_PATHLEN], icons[IS_PATHLEN];
     LONG  ndirs;
     LONG  px, py, pw, ph, statusy, ww;  /* the first preview box */
@@ -50,12 +52,16 @@ static void set_status(struct Gui *g, const char *s)
 static void show_counts(struct Gui *g)
 {
     char b[200];
-    LONG i, t = 0, sel = 0, have = 0, glow = 0;
+    LONG t = 0, sel = 0, have = 0, glow = 0, all = 0;
     ULONG n;
-    for (i = 0; i < g->l.total; i++) { t += g->row[i]->tick; sel += g->row[i]->sel; have += g->row[i]->coll != NULL; glow += g->row[i]->fmt == FMT_GLOW; }
+    for (n = 0; n < g->s->nitem; n++) {                     /* also those that are hidden */
+        Item *k = g->s->item[n];
+        if (!(k->kind & g->kinds)) continue;
+        all++; t += k->tick; sel += k->sel; have += k->coll != NULL; glow += k->fmt == FMT_GLOW;
+    }
     if (!g->s->root[0]) { set_status(g, GS(MSG_HELP_FIX)); return; }
-    if (!g->s->ncoll && g->l.total && !have) { set_status(g, GS(MSG_HELP_ICONS)); return; }
-    snprintf(b, sizeof(b), GS(MSG_COUNTS), (unsigned long)(g->l.total - glow), (unsigned long)t, (unsigned long)g->s->nglow);
+    if (!g->s->ncoll && all && !have) { set_status(g, GS(MSG_HELP_ICONS)); return; }
+    snprintf(b, sizeof(b), GS(MSG_COUNTS), (unsigned long)(all - glow), (unsigned long)t, (unsigned long)g->s->nglow);
     n = strlen(b);
     if (sel > 1 && n < sizeof(b) - 2) { b[n++] = ' '; snprintf(b + n, sizeof(b) - n, GS(MSG_COUNT_SEL), (unsigned long)sel); }
     set_status(g, b);
@@ -145,7 +151,7 @@ static void make_rows(struct Gui *g)
     if (!g->row) return;
     for (i = 0; i < g->s->nitem; i++) {
         Item *t = g->s->item[i];
-        if (!(t->kind & g->kinds)) { t->sel = 0; continue; }
+        if (!(t->kind & g->kinds) || (g->hide && !t->tick && !t->done)) { t->sel = 0; continue; }
         if (t == was) g->cur = g->anchor = n;
         g->row[n++] = t;
     }
@@ -155,8 +161,10 @@ static void make_rows(struct Gui *g)
 static void buttons(struct Gui *g)
 {
     struct Window *w = g->l.w;
-    BOOL have = g->l.total > 0;
+    BOOL have = FALSE;
     LONG i;
+    ULONG n;
+    for (n = 0; n < g->s->nitem && !have; n++) have = (g->s->item[n]->kind & g->kinds) != 0;
     for (i = G_PICK; i <= G_REPLACE; i++) gad_set(g->g_gad[i], w, GA_Disabled, !have);
     gad_set(g->g_gad[G_TICKNEW], w, GA_Disabled, !have);
     gad_set(g->g_gad[G_UNDO], w, GA_Disabled, !swap_can_undo(g->s->root));
@@ -164,6 +172,7 @@ static void buttons(struct Gui *g)
 
 static void redraw(struct Gui *g)
 {
+    if (g->hide) make_rows(g);                              /* a line that is unticked by hand stays until now */
     if (g->cur >= 0) list_show(&g->l, g->cur); else list_update(&g->l);
     preview(g);
     buttons(g);
@@ -201,7 +210,7 @@ static void busy(struct Gui *g, BOOL on)
 {
     LONG i;
     g->tick = 0;
-    for (i = 0; i <= G_TICKNEW; i++) gad_set(g->g_gad[i], g->l.w, GA_Disabled, on);
+    for (i = 0; i <= G_HIDE; i++) gad_set(g->g_gad[i], g->l.w, GA_Disabled, on);
     if (!on) buttons(g);
 #ifndef ICONSWAPGLOW_HOST
     {
@@ -573,6 +582,14 @@ static void about(struct Gui *g)
     ask(g->l.w, b, GS(MSG_OK));
 }
 
+/* After many ticks changed. */
+static void ticked(struct Gui *g)
+{
+    if (g->hide) { redraw(g); return; }
+    list_draw(&g->l);
+    show_counts(g);
+}
+
 static void gadget(struct Gui *g, struct Gadget *gad)
 {
     static const UBYTE bit[4] = { K_DRAWERS, K_PROGRAMS, K_DOCUMENTS, K_DISKS };
@@ -595,20 +612,26 @@ static void gadget(struct Gui *g, struct Gadget *gad)
     case G_PICK:       use_icon(g, FALSE); break;
     case G_USEGENERIC: use_icon(g, TRUE); break;
     case G_TICKALL: case G_UNTICKALL:
-        for (i = 0; i < g->l.total; i++) {
+        for (i = 0; i < (LONG)g->s->nitem; i++) {            /* the hidden ones too */
+            Item *t = g->s->item[i];
             BOOL on = gad->GadgetID == G_TICKALL;            /* GlowIcons only one by one, or when picked */
-            if (!on || g->row[i]->fmt != FMT_GLOW || g->row[i]->how == HOW_PICKED) set_tick(g, g->row[i], on);
+            if ((t->kind & g->kinds) && (!on || t->fmt != FMT_GLOW || t->how == HOW_PICKED)) set_tick(g, t, on);
         }
-        list_draw(&g->l);
-        show_counts(g);
+        ticked(g);
+        break;
+    case G_HIDE:
+        g->hide = gad_checked(gad, g->l.w);
+        make_rows(g);
+        redraw(g);
         break;
     case G_TICKNEW:
         {
             LONG n = 0;
-            for (i = 0; i < g->l.total; i++)
-                if (g->row[i]->fmt == FMT_NEWICON && !g->row[i]->done) { set_tick(g, g->row[i], TRUE); n++; }
-            list_draw(&g->l);
-            show_counts(g);
+            for (i = 0; i < (LONG)g->s->nitem; i++) {
+                Item *t = g->s->item[i];
+                if ((t->kind & g->kinds) && t->fmt == FMT_NEWICON && !t->done) { set_tick(g, t, TRUE); n++; }
+            }
+            ticked(g);
             if (!n) set_status(g, GS(MSG_NO_NEWICONS));
         }
         break;
@@ -678,8 +701,9 @@ static BOOL build(struct Gui *g)
     if (g->pw < 90) g->pw = 90;
     g->px = right - 2 * g->pw - PAD;
     g->py = y + e->fh + 2;
-    g->ph = by - PAD - 2 * (e->fh + 1) - PAD - g->py;
+    g->ph = by - PAD - 2 * (e->fh + 1) - PAD - g->py - ch - PAD;
     if (g->ph > 110) g->ph = 110;
+    p = g->g_gad[G_HIDE] = mk(e, p, CHECKBOX_KIND, GS(MSG_HIDE), G_HIDE, PLACETEXT_RIGHT, g->px, by - PAD - ch, 26, 11, 0, 0, 0, 0, 0, 0);
     g->l.x = x0 + 2; g->l.y = y + 2;
     g->l.rowh = e->fh + 3;
     g->l.width = g->px - PAD - SCROLLW - 2 - g->l.x;
