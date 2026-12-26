@@ -187,7 +187,7 @@ static struct TextFont *icon_font(void)
     struct TextAttr ta;
     struct TextFont *f = NULL;
     ULONG len, o, l;
-    UBYTE *d = plat_load("ENV:sys/wbfont.prefs", &len);
+    UBYTE *d = plat_load("ENV:sys/font.prefs", &len);        /* all three fonts; this one is type 0 */
     if (d && len > 12 && !memcmp(d, "FORM", 4) && !memcmp(d + 8, "PREF", 4))
         for (o = 12; o + 8 <= len; o += 8 + l + (l & 1)) {
             l = ((ULONG)d[o + 4] << 24) | ((ULONG)d[o + 5] << 16) | ((ULONG)d[o + 6] << 8) | d[o + 7];
