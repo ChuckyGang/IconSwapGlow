@@ -332,3 +332,9 @@ Double-click a drawer to look into it.
 MSG_NO_COLOUR
 This one has no GlowIcon or NewIcon to copy.
 ;
+MSG_BTN_TICKNEW
+Tick NewIcons
+;
+MSG_NO_NEWICONS
+There are no NewIcons in the list.
+;

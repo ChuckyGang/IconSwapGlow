@@ -44,7 +44,8 @@ What an icon gets:
   Ctrl-A selects all.
 * The space bar ticks and unticks the selected lines.
 * NewIcons are listed but not ticked, as they have colours already. When nothing
-  better is found they are offered their own picture, as a GlowIcon ("its NewIcon").
+  better is found they are offered their own picture, as a GlowIcon ("its NewIcon"). **Tick NewIcons** ticks
+  all of them in the list, and leaves the other ticks as they are.
 
 Only the GlowIcon is copied. The icon keeps its old-style picture and its NewIcon, if
 it has one. A NewIcon can be the source too, in a collection or picked: it is turned

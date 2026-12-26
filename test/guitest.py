@@ -94,6 +94,9 @@ for size in ('800x600', '640x256'):
     # a NewIcon in the list: its own picture, when ticked
     nl = os.path.join(tmp, 'nl'); put(nl, 'N.info', open(os.path.join(br, 'Deep/New.info'), 'rb').read()); nb = c.snap(nl); ns = ['gadid %d' % FIXCH, 'set 2 ' + nl, 'gadid %d' % PROGRAMS]
     gui(tmp, size, ns + do); assert c.snap(nl) == nb
+    put(nl, 'O.info', c.icon(3)); nb = c.snap(nl); tn = ['gadid 24']           # "Tick NewIcons": those and no others
+    gui(tmp, size, base[:2] + tn + do); assert c.snap(gl) == gb
+    gui(tmp, size, ns + base[2:] + ['gadid 15'] + tn + do); z = c.snap(nl); assert z['O.info'] == nb['O.info'] and c.unglow(z['N.info']) == ((30, 20), [(pix, pal, 0)]); c.undo(nl, nb)
     gui(tmp, size, ns + ['gadid %d' % TICKALL] + do); z = c.snap(nl); assert z['N.info'].startswith(nb['N.info']) and c.unglow(z['N.info']) == ((30, 20), [(pix, pal, 0)]); c.undo(nl, nb)
     # clean up: Cancel, then for real
     gui(tmp, size, fixg + ['gadid 23', 'expect neat rows', 'esc']); assert c.snap(g) == ga

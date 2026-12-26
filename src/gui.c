@@ -5,7 +5,7 @@
  *   Icons  <drawers with GlowIcons>      [Choose...] [Add...]
  *   [x] Drawers [ ] Programs ...
  *   the icons, ticked = will be replaced   |  Now    New
- *   [Pick icon...] [Use default] [Tick all] [Untick all] [For 3.1...] [Clean up]
+ *   [Pick icon...] [Use default] [Tick all] [Tick NewIcons] [Untick all] [For 3.1...] [Clean up]
  *   [Replace] [Undo] [Remove glow] [Defaults...] [Pack...] [About...]
  *   status line
  */
@@ -21,13 +21,13 @@
 
 enum { G_SCROLL = 1, G_FIX, G_FIXCHOOSE, G_ICONS, G_ICONSCHOOSE, G_ICONSADD,
        G_DRAWERS, G_PROGRAMS, G_DOCUMENTS, G_DISKS, G_GENERIC,
-       G_PICK, G_USEGENERIC, G_TICKALL, G_UNTICKALL, G_REPLACE, G_UNDO, G_ABOUT, G_DEFAULTS, G_EXPORT, G_PLANAR, G_REMOVE, G_TIDY };
+       G_PICK, G_USEGENERIC, G_TICKALL, G_UNTICKALL, G_REPLACE, G_UNDO, G_ABOUT, G_DEFAULTS, G_EXPORT, G_PLANAR, G_REMOVE, G_TIDY, G_TICKNEW };
 
 struct Gui {
     Env  *e;
     Swap *s;
     List_ l;
-    struct Gadget *gl, *g_fix, *g_icons, *g_gad[G_TIDY + 1];
+    struct Gadget *gl, *g_fix, *g_icons, *g_gad[G_TICKNEW + 1];
     Item **row;                         /* the icons of the chosen kinds */
     LONG  cur, anchor;
     UBYTE kinds;
@@ -158,6 +158,7 @@ static void buttons(struct Gui *g)
     BOOL have = g->l.total > 0;
     LONG i;
     for (i = G_PICK; i <= G_REPLACE; i++) gad_set(g->g_gad[i], w, GA_Disabled, !have);
+    gad_set(g->g_gad[G_TICKNEW], w, GA_Disabled, !have);
     gad_set(g->g_gad[G_UNDO], w, GA_Disabled, !swap_can_undo(g->s->root));
 }
 
@@ -200,7 +201,7 @@ static void busy(struct Gui *g, BOOL on)
 {
     LONG i;
     g->tick = 0;
-    for (i = 0; i <= G_TIDY; i++) gad_set(g->g_gad[i], g->l.w, GA_Disabled, on);
+    for (i = 0; i <= G_TICKNEW; i++) gad_set(g->g_gad[i], g->l.w, GA_Disabled, on);
     if (!on) buttons(g);
 #ifndef ICONSWAPGLOW_HOST
     {
@@ -601,6 +602,16 @@ static void gadget(struct Gui *g, struct Gadget *gad)
         list_draw(&g->l);
         show_counts(g);
         break;
+    case G_TICKNEW:
+        {
+            LONG n = 0;
+            for (i = 0; i < g->l.total; i++)
+                if (g->row[i]->fmt == FMT_NEWICON && !g->row[i]->done) { set_tick(g, g->row[i], TRUE); n++; }
+            list_draw(&g->l);
+            show_counts(g);
+            if (!n) set_status(g, GS(MSG_NO_NEWICONS));
+        }
+        break;
     case G_REPLACE: replace(g); break;
     case G_UNDO:    undo(g); break;
     case G_ABOUT:   about(g); break;
@@ -615,9 +626,9 @@ static void gadget(struct Gui *g, struct Gadget *gad)
 static BOOL build(struct Gui *g)
 {
     static const LONG kl[5] = { MSG_DRAWERS, MSG_PROGRAMS, MSG_DOCUMENTS, MSG_DISKS, MSG_GENERIC };
-    static const LONG bl[12] = { MSG_BTN_PICK, MSG_BTN_GENERIC, MSG_BTN_TICKALL, MSG_BTN_UNTICKALL, MSG_BTN_PLANAR, MSG_BTN_TIDY,
+    static const LONG bl[13] = { MSG_BTN_PICK, MSG_BTN_GENERIC, MSG_BTN_TICKALL, MSG_BTN_TICKNEW, MSG_BTN_UNTICKALL, MSG_BTN_PLANAR, MSG_BTN_TIDY,
                                 MSG_BTN_REPLACE, MSG_BTN_UNDO, MSG_BTN_REMOVE, MSG_BTN_DEFAULTS, MSG_BTN_EXPORT, MSG_BTN_ABOUT };
-    static const UBYTE id[12] = { G_PICK, G_USEGENERIC, G_TICKALL, G_UNTICKALL, G_PLANAR, G_TIDY, G_REPLACE, G_UNDO, G_REMOVE, G_DEFAULTS, G_EXPORT, G_ABOUT };
+    static const UBYTE id[13] = { G_PICK, G_USEGENERIC, G_TICKALL, G_TICKNEW, G_UNTICKALL, G_PLANAR, G_TIDY, G_REPLACE, G_UNDO, G_REMOVE, G_DEFAULTS, G_EXPORT, G_ABOUT };
     Env *e = g->e;
     struct Gadget *p;
     LONG x0 = e->bl + PAD, right, x, y, bh = e->fh + 4, lw, cw, aw, i, bw, wh, by, ch = bh < 11 ? 11 : bh;
@@ -651,12 +662,17 @@ static BOOL build(struct Gui *g)
 
     g->statusy = wh - e->bb - PAD - e->fh;
     by = g->statusy - 2 * (bh + PAD);
-    for (i = 0; i < 12; i++) {
-        LONG k = i % 6;
-        bw = (right - x0 - 5 * PAD) / 6;
-        p = g->g_gad[id[i]] = mk(e, p, BUTTON_KIND, GS(bl[i]), id[i], PLACETEXT_IN,
-                 x0 + k * (bw + PAD), by + (i < 6 ? 0 : bh + PAD), bw, bh, GA_Disabled, i < 8 && i != 4 && i != 5, 0, 0, 0, 0);
+    x = right - x0 - 6 * PAD;                                /* seven in the first row: as wide as their texts, and */
+    for (i = 0; i < 7; i++) x -= textw(e, GS(bl[i]));       /* an equal part of what is left */
+    for (i = 0, cw = x0; i < 7; i++) {
+        bw = textw(e, GS(bl[i])) + x / 7;
+        p = g->g_gad[id[i]] = mk(e, p, BUTTON_KIND, GS(bl[i]), id[i], PLACETEXT_IN, cw, by, i == 6 ? right - cw : bw, bh, GA_Disabled, i < 5, 0, 0, 0, 0);
+        cw += bw + PAD;
     }
+    bw = (right - x0 - 5 * PAD) / 6;
+    for (i = 7; i < 13; i++)
+        p = g->g_gad[id[i]] = mk(e, p, BUTTON_KIND, GS(bl[i]), id[i], PLACETEXT_IN,
+                 x0 + (i - 7) * (bw + PAD), by + bh + PAD, bw, bh, GA_Disabled, i < 9, 0, 0, 0, 0);
 
     g->pw = (right - x0) / 6;
     if (g->pw < 90) g->pw = 90;
