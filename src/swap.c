@@ -8,6 +8,7 @@
  *   "ISU1", then for every icon: UWORD path length, path (relative),
  *   ULONG size, the old file, ULONG CRC-32 of the new file, ULONG CRC-32
  *   of this record so far.
+ * After swap_tidy it is "ISU2": then only the positions go back.
  */
 #include "iconswapglow.h"
 #include "locale_support.h"
@@ -137,8 +138,9 @@ void swap_free(Swap *s)
 
 /* ---- walking a directory tree ------------------------------------------- */
 struct Dir { struct Dir *next; char path[1]; };      /* relative to the top */
-enum { W_SCAN, W_GLOW, W_PLANAR, W_DOTS };             /* old icons, or: GlowIcons / icons with a
-                                                    * planar picture into coll, GlowIcons without */
+/* old icons, or: GlowIcons / icons with a planar picture into coll,
+ * GlowIcons without one / all GlowIcons as items */
+enum { W_SCAN, W_GLOW, W_PLANAR, W_DOTS, W_STRIP, W_ALL };                /* W_ALL: every icon, for swap_tidy */
 struct Walk {
     Swap *s;
     const char *top;
@@ -156,13 +158,25 @@ static BOOL is_info(const char *name)
     return l > 5 && !is_stricmp(name + l - 5, ".info");
 }
 
+/* The user's default icons when the drawer above them is looked through:
+ * SYS:Prefs/Env-Archive/IconSwapGlow is the same as ENVARC:IconSwapGlow. */
+static BOOL is_default(const char *rel, const char *name)
+{
+    static const char dir[] = "IconSwapGlow/";
+    ULONG l = strlen(rel) - strlen(name), n = sizeof(dir) - 1;
+    UBYTE t;
+    if (l < n || is_strnicmp(rel + l - n, dir, n) || (l > n && rel[l - n - 1] != '/')) return FALSE;
+    for (t = 1; t <= ICT_TRASH; t++) if (!is_stricmp(name, defname[t])) return TRUE;
+    return FALSE;
+}
+
 static void look_at(struct Walk *w, const char *name)
 {
     Swap *s = w->s;
     Icon ic;
     ULONG len;
     UBYTE *d = plat_load(w->full, &len);
-    if (!d || !icon_parse(&ic, d, len)) {
+    if (!d || len > ICON_MAX || !icon_parse(&ic, d, len)) {
         if (w->what == W_SCAN) s->nbad++;
     } else if (w->what == W_GLOW || w->what == W_PLANAR) {
         if ((w->what == W_GLOW ? ic.fmt == FMT_GLOW && ic.img1.len : icon_has_planar(&ic)) && type_kind(ic.type)) {
@@ -176,9 +190,20 @@ static void look_at(struct Walk *w, const char *name)
                 s->coll[s->ncoll++] = c;
             } else { mem_free(c); w->nomem = TRUE; }
         }
+    } else if (w->what == W_ALL) {
+        Item *t = type_kind(ic.type) ? (Item *)mem_alloc(sizeof(Item)) : NULL;
+        if (t && grow((void ***)&s->item, s->nitem, &s->aitem) && (t->path = keep(&s->iblocks, w->rel)) != NULL) {
+            t->name = is_basename(t->path);
+            t->hash = is_hash(name);
+            t->type = ic.type;
+            t->kind = type_kind(ic.type);
+            icon_size(&ic, &t->w, &t->h, &t->win);
+            s->item[s->nitem++] = t;
+        } else if (type_kind(ic.type)) { mem_free(t); w->nomem = TRUE; }
     } else if (w->what == W_SCAN && (ic.fmt == FMT_GLOW || ic.fmt == FMT_TRUECOL)) {
         s->nglow++;
-    } else if (type_kind(ic.type) && (w->what == W_SCAN || (ic.fmt == FMT_GLOW && !icon_has_planar(&ic)))) {
+    } else if (type_kind(ic.type) && (w->what == W_SCAN || (ic.fmt == FMT_GLOW &&
+               (w->what == W_STRIP ? !is_default(w->rel, name) : !icon_has_planar(&ic))))) {
         Item *t = (Item *)mem_alloc(sizeof(Item));
         if (t && grow((void ***)&s->item, s->nitem, &s->aitem) && (t->path = keep(&s->iblocks, w->rel)) != NULL) {
             t->name = is_basename(t->path);
@@ -425,11 +450,39 @@ static UBYTE *make_new(const Icon *old, const Icon *pic, const Icon *planar, ULO
     n = icon_swap(old, pic, planar, len);
     mem_free(m);
     if (!n) return NULL;
+    if (!planar) planar = pic;
     if (icon_parse(&chk, n, *len) && chk.type == old->type && chk.fmt == pic->fmt &&
-        icon_piccrc(&chk) == icon_piccrc(pic) && chk.deftool.len == old->deftool.len &&
+        (pic->form.len ? icon_piccrc(&chk) == icon_piccrc(pic) : !chk.form.len && chk.img1.len == planar->img1.len &&
+         !memcmp(n + chk.img1.off, planar->d + planar->img1.off, chk.img1.len)) && chk.deftool.len == old->deftool.len &&
         chk.drawer.len == old->drawer.len && chk.drawer2.len == old->drawer2.len) return n;
     mem_free(n);
     return NULL;
+}
+
+/* The icon without its GlowIcon.  A NewIcon that is in it too stays. */
+static UBYTE *make_plain(const Icon *old, const Icon *planar, ULONG *len)
+{
+    Icon plain, made;
+    ULONG l;
+    UBYTE *n = NULL, *m = NULL;
+    if (!icon_parse(&plain, old->d, old->form.off)) return NULL;       /* the file up to the GlowIcon */
+    if (icon_has_planar(old)) planar = NULL;
+    else if (!planar) {
+        m = icon_make_planar(old, &l);
+        /* a dot again when the GlowIcon cannot be decoded: better left as it is */
+        if (!m || !icon_parse(&made, m, l) || !icon_has_planar(&made)) { mem_free(m); return NULL; }
+        planar = &made;
+    }
+    n = make_new(old, &plain, planar, len);
+    mem_free(m);
+    return n;
+}
+
+static UBYTE *new_file(const Swap *s, const Icon *old, const Icon *pic, ULONG *len)
+{
+    if (s->strip)  return make_plain(old, pic, len);
+    if (s->planar) return make_new(old, old, pic, len);
+    return make_new(old, pic, NULL, len);
 }
 
 /* Write and read back; puts the old file back if that fails. */
@@ -447,13 +500,29 @@ static BOOL store(const char *path, const UBYTE *d, ULONG len, const UBYTE *old,
     return ok;
 }
 
+/* Put the old file in the undo file, then write the new one.  The undo file
+ * is closed every time: what is in it must be on the disk before the icon
+ * changes.  1 = done, 0 = this icon failed, -1 = the undo file did: stop. */
+static LONG commit(const char *undo, const char *magic, BOOL *begun, const char *path, const char *rel, const UBYTE *old, ULONG oldlen,
+                   const UBYTE *new, ULONG newlen, char *err, ULONG errsize)
+{
+    PFile *f = pf_append(undo);
+    BOOL ok = f && (*begun || pf_write(f, magic, 4)) && write_record(f, rel, old, oldlen, is_crc32(0, new, newlen));
+    *begun = TRUE;
+    if (f && !pf_close(f)) ok = FALSE;
+    if (!ok) { why(err, errsize, undo, NULL); return -1; }
+    if (store(path, new, newlen, old, oldlen)) return 1;
+    why(err, errsize, rel, NULL);
+    return 0;
+}
+
 ULONG swap_apply(Swap *s, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
 {
     char *path = (char *)mem_alloc(IS_PATHLEN), *undo = (char *)mem_alloc(IS_PATHLEN);
     ULONG i, n = 0, done = 0, srclen = 0;
     UBYTE *src = NULL;
     Coll *srcof = NULL;
-    PFile *f = NULL;
+    BOOL begun = FALSE;
     *failed = 0; err[0] = 0;
     s->stopped = FALSE;
     if (!path || !undo) goto out;
@@ -464,7 +533,7 @@ ULONG swap_apply(Swap *s, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
         UBYTE *old = NULL, *new = NULL;
         ULONG oldlen, newlen;
         BOOL ok = FALSE;
-        if (!t->tick || (!t->coll && !s->planar) || t->done || !(t->kind & kinds)) continue;
+        if (!t->tick || (!t->coll && !s->planar && !s->strip) || t->done || !(t->kind & kinds)) continue;
         if (s->progress && !s->progress(s->ud, t->path, done)) { s->stopped = TRUE; break; }
         if (t->coll && srcof != t->coll) {
             mem_free(src);
@@ -476,20 +545,11 @@ ULONG swap_apply(Swap *s, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
         if (!old) why(err, errsize, t->path, NULL);
         else if (t->coll && !src) why(err, errsize, t->coll->path, NULL);
         else if (!icon_parse(&oi, old, oldlen) || oi.type != t->type || (t->coll && !icon_parse(&pi, src, srclen)) ||
-                 (new = s->planar ? make_new(&oi, &oi, t->coll ? &pi : NULL, &newlen) : make_new(&oi, &pi, NULL, &newlen)) == NULL) why(err, errsize, t->path, GS(MSG_ERR_ICON));
+                 (new = new_file(s, &oi, t->coll ? &pi : NULL, &newlen)) == NULL) why(err, errsize, t->path, GS(MSG_ERR_ICON));
         else {
-            if (!f) {
-                f = pf_append(undo);
-                if (f && !pf_write(f, "ISU1", 4)) { pf_close(f); f = NULL; }
-            } else f = pf_append(undo);
-            /* closed every time: what is in it must be on the disk before
-             * the icon changes */
-            if (!f) { why(err, errsize, undo, NULL); mem_free(old); mem_free(new); (*failed)++; break; }
-            ok = write_record(f, t->path, old, oldlen, is_crc32(0, new, newlen));
-            if (!pf_close(f)) ok = FALSE;
-            if (!ok) { why(err, errsize, undo, NULL); mem_free(old); mem_free(new); (*failed)++; break; }
-            ok = store(path, new, newlen, old, oldlen);
-            if (!ok) why(err, errsize, t->path, NULL);
+            LONG r = commit(undo, "ISU1", &begun, path, t->path, old, oldlen, new, newlen, err, errsize);
+            if (r < 0) { mem_free(old); mem_free(new); (*failed)++; break; }
+            ok = r > 0;
         }
         mem_free(old);
         mem_free(new);
@@ -503,7 +563,7 @@ out:
     return done;
 }
 
-LONG swap_add_planar(Swap *s, const char *root, const char *old, ULONG *failed, char *err, ULONG errsize)
+static LONG convert(Swap *s, const char *root, const char *old, BOOL strip, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
 {
     Swap *f = (Swap *)mem_alloc(sizeof(Swap));
     LONG n = -1;
@@ -513,10 +573,11 @@ LONG swap_add_planar(Swap *s, const char *root, const char *old, ULONG *failed, 
     if (!f) { plat_error(err, errsize); return -1; }
     f->progress = s->progress;
     f->ud = s->ud;
-    f->planar = TRUE;
+    f->planar = !strip;
+    f->strip = strip;
     is_strlcpy(f->root, root, sizeof(f->root));
     if (old && !walk(f, old, W_PLANAR, 0)) why(err, errsize, old, NULL);
-    else if (!f->stopped && !walk(f, f->root, W_DOTS, 0)) why(err, errsize, root, NULL);
+    else if (!f->stopped && !walk(f, f->root, strip ? W_STRIP : W_DOTS, 0)) why(err, errsize, root, NULL);
     else if (!f->stopped) {
         make_buckets(f);
         for (i = 0; i < f->nitem; i++) {
@@ -524,12 +585,205 @@ LONG swap_add_planar(Swap *s, const char *root, const char *old, ULONG *failed, 
             t->coll = find_name(f, t->name, t->hash, t->type, t->path);
             t->tick = 1;
         }
-        n = (LONG)swap_apply(f, 0xFF, failed, err, errsize);
+        n = (LONG)swap_apply(f, kinds, failed, err, errsize);
     }
     s->stopped = f->stopped;
     swap_free(f);
     mem_free(f);
     return n;
+}
+
+LONG swap_add_planar(Swap *s, const char *root, const char *old, ULONG *failed, char *err, ULONG errsize)
+{
+    return convert(s, root, old, FALSE, 0xFF, failed, err, errsize);
+}
+
+LONG swap_remove_glow(Swap *s, const char *root, const char *old, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
+{
+    return convert(s, root, old, TRUE, kinds, failed, err, errsize);
+}
+
+/* ---- icons in neat rows ----------------------------------------------------- */
+#define TIDY_X    8                      /* the edge of the window */
+#define TIDY_Y    6
+#define GAP_X     10                     /* between the columns, the rows, picture and name */
+#define GAP_Y     8
+#define GAP_LABEL 4
+#define TIDY_WIN  400                    /* for a drawer that has no window of its own */
+
+static ULONG dir_len(const Item *t) { return (ULONG)(t->name - t->path); }     /* with the slash */
+
+static BOOL same_dir(const Item *a, const Item *b)
+{
+    ULONG l = dir_len(a);
+    return l == dir_len(b) && !is_strnicmp(a->path, b->path, l);
+}
+
+/* By directory, in it drawers first, then by name. */
+static int tidy_cmp(const Item *a, const Item *b)
+{
+    if (!same_dir(a, b)) {
+        ULONG la = dir_len(a), lb = dir_len(b);
+        int r = is_strnicmp(a->path, b->path, la < lb ? la : lb);
+        return r ? r : la < lb ? -1 : 1;
+    }
+    if ((a->kind == K_DRAWERS) != (b->kind == K_DRAWERS)) return a->kind == K_DRAWERS ? -1 : 1;
+    return is_stricmp(a->name, b->name);
+}
+
+static LONG wide(const Item *t) { return t->w > t->label ? t->w : t->label; }
+
+/* A grid.  Its cells fit all icons but those with a really long name, half as
+ * wide again as three out of four: such a one takes several cells, so that
+ * it does not push all the others apart.
+ * Pictures are centred, and the names of a row are on one line. */
+static void place(Item **t, ULONG n, LONG win, LONG labelh)
+{
+    LONG cell, most = 40, cols, y = TIDY_Y, inner = win - 2 * TIDY_X;
+    ULONG i, k, fit;
+    for (cell = 40; ; cell += 8) {
+        for (i = 0, fit = 0; i < n; i++) if (wide(t[i]) <= cell) fit++;
+        if (fit * 4 >= n * 3) break;
+    }
+    for (i = 0; i < n; i++) if (wide(t[i]) > most && wide(t[i]) <= cell + cell / 2) most = wide(t[i]);
+    cell = most;
+    cols = (inner + GAP_X) / (cell + GAP_X);
+    if (cols < 1) cols = 1;
+    for (i = 0; i < n; i = k) {
+        LONG at = 0, h = 0;
+        for (k = i; k < n; k++) {
+            LONG w = wide(t[k]), span = (w + GAP_X + cell + GAP_X - 1) / (cell + GAP_X), mid;
+            if (span > cols) span = cols;
+            if (at + span > cols) break;
+            mid = (span * (cell + GAP_X) - GAP_X) / 2;
+            if (mid < w / 2) mid = w / 2;                    /* wider than the window */
+            t[k]->x = TIDY_X + at * (cell + GAP_X) + mid - t[k]->w / 2;
+            if (t[k]->h > h) h = t[k]->h;
+            at += span;
+        }
+        for (; i < k; i++) t[i]->y = y + h - t[i]->h;
+        y += h + GAP_LABEL + labelh + GAP_Y;
+    }
+}
+
+/* Icons that lie on the Workbench itself, where the position means something
+ * else: the disk's own, and what is listed in the disk's .backdrop file. */
+static BOOL on_backdrop(const Item *t, const char *inside, const char *list, ULONG len)
+{
+    char p[IS_PATHLEN];
+    ULONG i, k, l;
+    is_join(p, sizeof(p), inside, t->path);
+    if (!is_stricmp(p, "Disk.info")) return TRUE;
+    l = strlen(p) - 5;                                       /* without .info */
+    for (i = 0; i < len; i = k + 1) {
+        for (k = i; k < len && list[k] != '\n'; k++) ;
+        if (k > i && list[i] == ':') i++;
+        if (k - i == l && !is_strnicmp(list + i, p, l)) return TRUE;
+    }
+    return FALSE;
+}
+
+/* The width of the window that shows directory dir ("" or "A/B/"). */
+static LONG window_of(const Swap *f, const char *dir, ULONG len, const char *inside)
+{
+    char p[IS_PATHLEN + 8];
+    LONG win = 0;
+    ULONG i, h, n;
+    if (len) {
+        memcpy(p, dir, len - 1);
+        strcpy(p + len - 1, ".info");
+    } else if (inside[0]) {                                  /* the icon is next to what was chosen */
+        Icon ic;
+        UWORD w, ht, ww;
+        UBYTE *d;
+        is_strlcpy(p, f->root, IS_PATHLEN);
+        n = strlen(p);
+        if (n && p[n - 1] == '/') p[n - 1] = 0;
+        is_strlcat(p, ".info", sizeof(p));
+        d = plat_load(p, &n);
+        if (d && icon_parse(&ic, d, n)) { icon_size(&ic, &w, &ht, &ww); win = ww; }
+        mem_free(d);
+        return win ? win : TIDY_WIN;
+    } else strcpy(p, "Disk.info");
+    h = is_hash(is_basename(p));
+    for (i = 0; i < f->nitem; i++)
+        if (f->item[i]->hash == h && f->item[i]->win && !is_stricmp(f->item[i]->path, p)) { win = f->item[i]->win; break; }
+    return win ? win : TIDY_WIN;
+}
+
+LONG swap_tidy(Swap *s, const char *root, ULONG *failed, char *err, ULONG errsize)
+{
+    Swap *f = (Swap *)mem_alloc(sizeof(Swap));
+    char *path = (char *)mem_alloc(IS_PATHLEN), *undo = (char *)mem_alloc(IS_PATHLEN),
+         *inside = (char *)mem_alloc(IS_PATHLEN);
+    UBYTE *list = NULL;
+    Item **row = NULL;
+    ULONG i, k, n, m, gap, len = 0;
+    LONG done = -1, w, labelh = 8;
+    BOOL begun = FALSE;
+    *failed = 0; err[0] = 0;
+    s->stopped = FALSE;
+    if (!f || !path || !undo || !inside) { plat_error(err, errsize); goto out; }
+    f->progress = s->progress;
+    f->ud = s->ud;
+    is_strlcpy(f->root, root, sizeof(f->root));
+    if (!plat_volume(root, path, inside, IS_PATHLEN) || !walk(f, f->root, W_ALL, 0)) { why(err, errsize, root, NULL); goto out; }
+    if (f->stopped) goto out;
+    is_join(undo, IS_PATHLEN, path, ".backdrop");
+    if (plat_exists(undo) && (list = plat_load(undo, &len)) == NULL) { why(err, errsize, undo, NULL); goto out; }
+    row = (Item **)mem_alloc((f->nitem + 1) * sizeof(Item *));
+    if (!row) { plat_error(err, errsize); goto out; }
+    for (gap = f->nitem / 2; gap; gap /= 2)
+        for (i = gap; i < f->nitem; i++) {
+            Item *t = f->item[i];
+            for (k = i; k >= gap && tidy_cmp(f->item[k - gap], t) > 0; k -= gap) f->item[k] = f->item[k - gap];
+            f->item[k] = t;
+        }
+    for (i = 0; i < f->nitem; i = k) {                       /* one directory at a time */
+        for (k = i, m = 0; k < f->nitem && same_dir(f->item[i], f->item[k]); k++) {
+            Item *t = f->item[k];
+            if (on_backdrop(t, inside, (const char *)list, len)) continue;
+            is_strlcpy(path, t->name, IS_PATHLEN);
+            path[strlen(path) - 5] = 0;
+            plat_label(path, &w, &labelh);
+            t->label = (UWORD)w;
+            t->tick = 1;                                     /* has a place */
+            row[m++] = t;
+        }
+        if (m) place(row, m, window_of(f, f->item[i]->path, dir_len(f->item[i]), inside), labelh);
+    }
+    n = 0;
+    do undo_name(undo, f->root, ++n); while (plat_exists(undo));
+    done = 0;
+    for (i = 0; i < f->nitem; i++) {
+        Item *t = f->item[i];
+        Icon ic;
+        UBYTE *old, *new = NULL;
+        ULONG oldlen;
+        LONG r = 0;
+        if (f->progress && !f->progress(f->ud, t->path, (ULONG)done)) { f->stopped = TRUE; break; }
+        is_join(path, IS_PATHLEN, f->root, t->path);
+        old = plat_load(path, &oldlen);
+        if (!old || (new = (UBYTE *)mem_alloc(oldlen)) == NULL) why(err, errsize, t->path, NULL);
+        else if (!icon_parse(&ic, old, oldlen)) why(err, errsize, t->path, GS(MSG_ERR_ICON));
+        else {
+            memcpy(new, old, oldlen);
+            if (t->tick) icon_place(new, ICON_POS, t->x, t->y);
+            if (ic.drawer.len) icon_place(new, ICON_SCROLL, 0, 0);     /* its window shows them from the start */
+            if (memcmp(new, old, oldlen)) {
+                r = commit(undo, "ISU2", &begun, path, t->path, old, oldlen, new, oldlen, err, errsize);
+                if (r > 0) done++;
+            } else r = 1;
+        }
+        mem_free(old);
+        mem_free(new);
+        if (r < 1) (*failed)++;
+        if (r < 0) break;
+    }
+out:
+    if (f) { s->stopped = f->stopped; swap_free(f); }
+    mem_free(f); mem_free(path); mem_free(undo); mem_free(inside); mem_free(list); mem_free(row);
+    return done;
 }
 
 BOOL swap_can_undo(const char *root)
@@ -541,44 +795,76 @@ BOOL swap_can_undo(const char *root)
     return yes;
 }
 
+/* The next old icon in an undo file: 1 = read, 0 = no more, -1 = error, see
+ * plat_error().  One at a time: the file can be larger than the memory.
+ * A last record that was cut off (crash, disk full) belongs to an icon that
+ * was not touched yet, so that is the end too. */
+static LONG read_record(PFile *f, char *path, UBYTE **old, ULONG *size, ULONG *newcrc)
+{
+    UBYTE h[8];
+    ULONG l, crc;
+    LONG n;
+    *old = NULL;
+    if ((n = pf_read(f, h, 2)) != 2) return n < 0 ? -1 : 0;
+    l = ((ULONG)h[0] << 8) | h[1];
+    if (!l || l >= IS_PATHLEN) return 0;
+    crc = is_crc32(0, h, 2);
+    if ((n = pf_read(f, path, l)) != (LONG)l) return n < 0 ? -1 : 0;
+    path[l] = 0;
+    crc = is_crc32(crc, path, l);
+    if ((n = pf_read(f, h, 4)) != 4) return n < 0 ? -1 : 0;
+    crc = is_crc32(crc, h, 4);
+    *size = gl(h);
+    if (*size > ICON_MAX) return 0;
+    *old = (UBYTE *)mem_alloc(*size);
+    if (!*old) return -1;
+    if ((n = pf_read(f, *old, *size)) == (LONG)*size && (n = pf_read(f, h, 8)) == 8) {
+        crc = is_crc32(is_crc32(crc, *old, *size), h, 4);
+        *newcrc = gl(h);
+        if (crc == gl(h + 4)) return 1;
+    }
+    mem_free(*old);
+    *old = NULL;
+    return n < 0 ? -1 : 0;
+}
+
 LONG swap_undo(Swap *s, const char *root, ULONG *failed, char *err, ULONG errsize)
 {
     char *path = (char *)mem_alloc(IS_PATHLEN), *undo = (char *)mem_alloc(IS_PATHLEN), *rel = (char *)mem_alloc(IS_PATHLEN);
-    ULONG n = 0, len = 0, pos = 4, crc, l, size;
-    UBYTE *d = NULL;
-    LONG done = -1;
+    ULONG n = 0, size, newcrc;
+    UBYTE head[4], *old;
+    BOOL places;
+    PFile *f = NULL;
+    LONG done = -1, r;
     *failed = 0; err[0] = 0;
     if (!path || !undo || !rel) goto out;
     do undo_name(undo, root, ++n); while (plat_exists(undo));
     if (n == 1) goto out;
     undo_name(undo, root, n - 1);
-    d = plat_load(undo, &len);
-    if (!d) { why(err, errsize, undo, NULL); (*failed)++; done = 0; goto out; }
     done = 0;
-    if (len < 4 || memcmp(d, "ISU1", 4)) { why(err, errsize, undo, GS(MSG_ERR_UNDO)); (*failed)++; goto out; }
-    /* A last record that was cut off (crash, disk full) belongs to an icon
-     * that was not touched yet. */
-    while (pos + 2 <= len) {
+    f = pf_open(undo);
+    if (!f || (r = pf_read(f, head, 4)) < 0) { why(err, errsize, undo, NULL); (*failed)++; goto out; }
+    places = r == 4 && !memcmp(head, "ISU2", 4);
+    if (r != 4 || (!places && memcmp(head, "ISU1", 4))) { why(err, errsize, undo, GS(MSG_ERR_UNDO)); (*failed)++; goto out; }
+    while ((r = read_record(f, rel, &old, &size, &newcrc)) > 0) {
         Icon oi, ci;
-        const UBYTE *old;
         UBYTE *cur, *mix = NULL;
         ULONG curlen, mixlen;
         BOOL ok;
-        l = ((ULONG)d[pos] << 8) | d[pos + 1];
-        if (!l || l >= IS_PATHLEN || pos + 2 + l + 4 > len) break;
-        size = gl(d + pos + 2 + l);
-        if (size > ICON_MAX || pos + 2 + l + 4 + size + 8 > len) break;
-        crc = is_crc32(0, d + pos, 2 + l + 4 + size + 4);
-        old = d + pos + 2 + l + 4;
-        if (crc != gl(old + size + 4)) break;
-        memcpy(rel, d + pos + 2, l); rel[l] = 0;
         is_join(path, IS_PATHLEN, root, rel);
         if (s->progress) s->progress(s->ud, rel, (ULONG)done);
         cur = plat_load(path, &curlen);
         if (!cur) { why(err, errsize, rel, NULL); ok = FALSE; }       /* deleted since: leave it */
         else {
-            /* moved or edited since?  Then only the picture goes back. */
-            if (is_crc32(0, cur, curlen) != gl(old + size) && !(curlen == size && !memcmp(cur, old, size)) &&
+            /* moved or edited since?  Then only the picture goes back, or
+             * only the position when that is what was changed. */
+            if (places && is_crc32(0, cur, curlen) != newcrc && icon_parse(&ci, cur, curlen) && icon_parse(&oi, old, size) &&
+                (mix = (UBYTE *)mem_alloc(curlen)) != NULL) {
+                mixlen = curlen;
+                memcpy(mix, cur, curlen);
+                memcpy(mix + ICON_POS, old + ICON_POS, 8);
+                if (ci.drawer.len && oi.drawer.len) memcpy(mix + ICON_SCROLL, old + ICON_SCROLL, 8);
+            } else if (!places && is_crc32(0, cur, curlen) != newcrc && !(curlen == size && !memcmp(cur, old, size)) &&
                 icon_parse(&ci, cur, curlen) && icon_parse(&oi, old, size) && oi.type == ci.type)
                 mix = make_new(&ci, &oi, &oi, &mixlen);
             ok = mix ? store(path, mix, mixlen, cur, curlen) : store(path, old, size, cur, curlen);
@@ -586,12 +872,13 @@ LONG swap_undo(Swap *s, const char *root, ULONG *failed, char *err, ULONG errsiz
         }
         mem_free(cur);
         mem_free(mix);
+        mem_free(old);
         if (ok) done++; else (*failed)++;
-        pos += 2 + l + 4 + size + 8;
     }
-    if (!*failed) plat_delete(undo);
+    if (r < 0) { why(err, errsize, undo, NULL); (*failed)++; }        /* there is more in it: keep the file */
 out:
-    mem_free(d);
+    if (f) pf_close(f);
+    if (done >= 0 && !*failed) plat_delete(undo);
     mem_free(path); mem_free(undo); mem_free(rel);
     return done;
 }

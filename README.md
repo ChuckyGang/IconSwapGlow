@@ -89,9 +89,36 @@ as a little square.
 
 **Undo** takes back both.
 
+## Removing GlowIcons
+
+**Remove glow** takes the GlowIcon out of **all** icons on the disk or in the
+drawer you chose under **Fix**, whatever kinds are ticked. The icons themselves
+stay, with their old-style picture. Those that have only a dot get a proper
+picture first, in the same two ways as with **For 3.1...**.
+
+This includes collections and packs of GlowIcons that are stored there. Your own
+default icons (`ENVARC:IconSwapGlow`) are left alone, and so are OS 4 and PNG
+icons. A NewIcon picture in the same file stays.
+
+**Undo** takes it back. The undo file holds all the old icons, so it needs room
+on the disk.
+
+## Cleaning up
+
+GlowIcons are often larger than the icons they replace, so they can end up on top
+of each other. **Clean up** puts the icons in neat rows in the disk or drawer you
+chose under **Fix**, and in every drawer in it: drawers first, then the rest by
+name, as many in a row as the drawer's window has room for. The windows keep
+their size, but are scrolled back to the top left.
+
+It is never done by itself, as it takes the icons away from where you placed them.
+**Undo** puts them back. The disk's own icon and icons left out on the Workbench
+are not moved. A window that is open shows the new places after you close and open
+it.
+
 ## What changes, and what does not
 
-Only the picture and its size. Position, the drawer's window, tooltypes, default
+Only the picture and its size, unless you use **Clean up**. Position, the drawer's window, tooltypes, default
 tool and stack stay as they are, and so do the file's protection bits and
 comment.
 
@@ -99,8 +126,8 @@ The old icons are saved in a file `IconSwapGlow.undo1` (then `2`, `3`...) in the
 or drawer you chose to fix. **Undo** takes back the newest one, also after a
 restart. Delete these files when you are happy with the result.
 
-GlowIcons are often larger than the old icons, so some windows need Clean Up and
-Snapshot afterwards. A window that is already open shows the new icons after you
+GlowIcons are often larger than the old icons, so some windows need **Clean up**
+afterwards. A window that is already open shows the new icons after you
 close and open it.
 
 OS 4 icons in true colour, and PNG icons, are left alone.
@@ -120,11 +147,14 @@ IconSwapGlow SYS: FROM=Work:GlowIcons DEFAULTS REPLACE    change it
 IconSwapGlow SYS: UNDO                                    take the last change back
 IconSwapGlow SYS: EXPORT=Work:MyPack                      save its GlowIcons as a pack
 IconSwapGlow SYS: PLANAR FROM=Work:OldIcons               old-style pictures for 3.1
+IconSwapGlow SYS: REMOVEGLOW                              back to plain icons
+IconSwapGlow SYS: CLEANUP                                 icons in neat rows in every drawer
 ```
 
 `DRAWERS` (default), `PROGRAMS`, `DOCUMENTS` and `DISKS` choose the kinds,
 `FROM2=` a second collection, `DEFAULTS` the default icon where no name matches,
-`NEWICONS` replaces NewIcons too, `QUIET` prints less.
+`NEWICONS` replaces NewIcons too, `QUIET` prints less. `REMOVEGLOW` does all kinds
+unless you name some, and takes `FROM=` for old icons like `PLANAR`.
 
 ## Translations
 

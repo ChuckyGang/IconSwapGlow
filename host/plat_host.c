@@ -73,6 +73,21 @@ PFile *pf_append(const char *path)
     f->fd = fd;
     return f;
 }
+PFile *pf_open(const char *path)
+{
+    PFile *f;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) { lasterr = errno; return NULL; }
+    f = malloc(sizeof(*f));
+    f->fd = fd;
+    return f;
+}
+LONG pf_read(PFile *f, void *buf, ULONG len)
+{
+    ssize_t n = read(f->fd, buf, len);
+    if (n < 0) lasterr = errno;
+    return (LONG)n;
+}
 BOOL pf_write(PFile *f, const void *buf, ULONG len)
 {
     if (write(f->fd, buf, len) == (ssize_t)len) return TRUE;
@@ -121,6 +136,16 @@ BOOL plat_scandir(const char *dir, ScanFn fn, void *ud)
     closedir(d);
     return TRUE;
 }
+
+/* Here the tree that is worked on is the disk. */
+BOOL plat_volume(const char *path, char *vol, char *inside, ULONG size)
+{
+    is_strlcpy(vol, path, size);
+    inside[0] = 0;
+    return TRUE;
+}
+
+void plat_label(const char *s, LONG *w, LONG *h) { *w = 8 * (LONG)strlen(s); *h = 8; }
 
 LONG plat_volumes(char name[][64], LONG max)
 {

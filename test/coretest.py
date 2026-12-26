@@ -198,6 +198,61 @@ def synthetic():
         assert '0 GlowIcons' in run(pl, 'PLANAR')
         d = bytearray(z['Tool.info']); d[58:66] = struct.pack('>II', 7, 8); open(os.path.join(pl, 'Tool.info'), 'wb').write(d)     # moved since
         run(pl, 'UNDO'); d = bytearray(b1['Tool.info']); d[58:66] = struct.pack('>II', 7, 8); assert snap(pl) == {**b1, 'Tool.info': bytes(d)}
+        # the GlowIcon taken out: plain icons stay, settings too; dots get a picture; the user's defaults are not touched
+        rg = os.path.join(tmp, 'rg'); big = icon(3, 30, 20, glow=3, second=True, tools=[b'A=1'], deftool=b'SYS:X')
+        put(rg, 'Full.info', big); put(rg, 'D/Dot.info', dot(2, 7)); put(rg, 'Old.info', icon(3)); put(rg, 'Argb.info', argb); put(rg, 'png.info', b'\x89PNG' + bytes(200))
+        put(rg, 'Doc.info', icon(4, 20, 20, glow=2)); put(rg, 'Disk.info', icon(1, 20, 20, glow=2))
+        ni = [b'K=1', b' ', b"*** DON'T EDIT THE FOLLOWING LINES!! ***", b'IM1=C1)!!abc']; put(rg, 'Both.info', icon(3, 20, 20, glow=2, tools=ni))
+        broken = dot(3, 7); i = broken.index(b'IMAG'); put(rg, 'Broken.info', broken[:i + 13] + b'\0' + broken[i + 14:])     # dot, and no way to make a picture
+        for n in ('P/IconSwapGlow/def_tool.info', 'P/IconSwapGlow/Other.info', 'NotIconSwapGlow/def_tool.info'): put(rg, n, icon(3, 20, 20, glow=2))
+        b2 = snap(rg); gone = {'Full.info', 'D/Dot.info', 'Doc.info', 'Disk.info', 'Both.info', 'P/IconSwapGlow/Other.info', 'NotIconSwapGlow/def_tool.info'}
+        for bad in ('LIST', 'REPLACE', 'UNDO', 'PLANAR'): run(rg, 'REMOVEGLOW', bad, rc=10); assert snap(rg) == b2
+        assert 'from 7 icons' in run(rg, 'REMOVEGLOW', rc=10); z = snap(rg)
+        assert {n for n in b2 if z[n] != b2[n]} == gone and set(z) - set(b2) == {'IconSwapGlow.undo1'}
+        for n in gone: assert parse(z[n])[0] == parse(b2[n])[0] and b'FORM' not in z[n], n
+        assert z['Full.info'] == big[:big.index(b'FORM')] and z['Both.info'] == icon(3, 20, 20, tools=ni)
+        assert parse(z['D/Dot.info'])[1]['size'][:4] == struct.pack('>HH', 40, 40)
+        run(rg, 'UNDO'); assert snap(rg) == b2; os.remove(os.path.join(rg, 'Broken.info')); del b2['Broken.info']
+        put(olds, 'Dot.info', icon(2, 23, 15)); put(olds, 'Full.info', icon(3, 9, 9))
+        run(rg, 'REMOVEGLOW', 'DRAWERS', 'FROM=' + olds); z = snap(rg)
+        assert {n for n in b2 if z[n] != b2[n]} == {'D/Dot.info'} and parse(z['D/Dot.info'])[1]['size'][:4] == struct.pack('>HH', 23, 15)
+        run(rg, 'REMOVEGLOW', 'FROM=' + olds); assert parse(snap(rg)['Full.info'])[1]['size'][:4] == struct.pack('>HH', 30, 20)
+        p = os.path.join(rg, 'Full.info'); d = bytearray(open(p, 'rb').read()); d[58:66] = struct.pack('>II', 7, 8); open(p, 'wb').write(d)     # moved since
+        run(rg, 'UNDO'); run(rg, 'UNDO'); d = bytearray(big); d[58:66] = struct.pack('>II', 7, 8); assert snap(rg) == {**b2, 'Full.info': bytes(d)}
+        # neat rows: nothing overlaps, drawers first, by name, inside the window; only places change
+        td = os.path.join(tmp, 'td')
+        def win(d, w, sx=0): d = bytearray(d); d[78+4:78+8] = struct.pack('>HH', w, 200); d[78+48:78+56] = struct.pack('>ii', sx, sx); return bytes(d)
+        put(td, 'Disk.info', win(icon(1, x=500, y=5), 300)); put(td, 'Zed.info', win(icon(2, 40, 40, glow=1), 222, 33)); put(td, 'Alpha tool.info', icon(3, 60, 20))
+        put(td, 'beta.info', icon(4, 16, 50)); put(td, 'Out.info', icon(3, x=300, y=300)); put(td, 'Zed/Out2.info', icon(3, x=301, y=300)); put(td, 'Trash.info', icon(5))
+        for i in range(25): put(td, 'Zed/T%02d.info' % i, icon(3, 20 + i * 3 % 40, 20 + i * 7 % 30, glow=1 if i % 2 else None, second=True))
+        put(td, 'Zed/Sub.info', icon(2)); put(td, 'Zed/A very long name indeed, longer than the window.info', icon(3)); put(td, 'NoIcon/a.info', icon(3)); put(td, 'NoIcon/b.info', icon(3))
+        put(td, 'png.info', b'\x89PNG' + bytes(200)); put(td, 'Argb.info', argb); put(td, '.backdrop', b':Out\n:zed/Out2\n'); b3 = snap(td)
+        for bad in (['LIST'], ['REPLACE'], ['REMOVEGLOW'], ['DRAWERS'], ['UNDO'], ['FROM=' + g]): run(td, 'CLEANUP', *bad, rc=10); assert snap(td) == b3
+        run(td, 'CLEANUP'); z = snap(td)
+        assert z['Out.info'] == b3['Out.info'] and z['Zed/Out2.info'] == b3['Zed/Out2.info'] and z['png.info'] == b3['png.info'] and z['Disk.info'][58:66] == b3['Disk.info'][58:66]
+        pos = lambda n: struct.unpack('>ii', z[n][58:66]); assert z['Zed.info'][78+48:78+56] == bytes(8)
+        for n in b3:
+            if n.endswith('.info') and n != 'png.info':
+                m = lambda d: d[:58] + d[66:78] + (d[78:78+48] + d[78+56:] if L(d, 66) else d[78:]); assert m(z[n]) == m(b3[n]), n
+        for top, wide in (('', 300 - 22), ('Zed/', 222 - 22), ('NoIcon/', 400)):
+            r = []
+            for n in z:
+                if not n.startswith(top) or '/' in n[len(top):] or not n.endswith('.info') or n in ('Disk.info', 'Out.info', 'Zed/Out2.info', 'png.info'): continue
+                d = z[n]; f = d.find(b'FACE'); w, h = (d[f+8] + 1, d[f+9] + 1) if f > 0 else (W(d, 12), W(d, 14)); x, y = pos(n)
+                lw = 8 * (len(n) - len(top) - 5); mid = x + w // 2; l = min(x, mid - lw // 2); r.append((l, y, max(x + w, l + lw), y + h + 12, n, d[48]))
+                assert l >= 0 and y >= 0 and (r[-1][2] <= wide or 'very long' in n), (r[-1], wide)
+            assert len(r) > 1 and all(p[2] <= q[0] or q[2] <= p[0] or p[3] <= q[1] or q[3] <= p[1] for p in r for q in r if p is not q), top
+            o = [q[4] for q in sorted(r, key=lambda q: (q[3], q[0]))]; assert o == sorted(o, key=lambda n: (z[n][48] != 2, n.lower())), o
+        assert pos('NoIcon/a.info')[1] == pos('NoIcon/b.info')[1]
+        assert '0 icons moved' in run(td, 'CLEANUP') and snap(td) == z                 # already neat: no undo file either
+        gl2 = icon(3, 60, 20, glow=9); d = z['Alpha tool.info']; put(td, 'Alpha tool.info', gl2[:58] + d[58:66] + gl2[66:])      # another picture since: undo only moves
+        run(td, 'UNDO'); d = b3['Alpha tool.info']; assert snap(td) == {**b3, 'Alpha tool.info': gl2[:58] + d[58:66] + gl2[66:]}
+        # an undo file larger than the 16 MB a file may have in memory; an icon too large to undo is not touched
+        hu = os.path.join(tmp, 'huge'); pad = lambda n: icon(3, 20, 20, glow=2) + bytes(n)
+        for i in range(40): put(hu, '%d.info' % i, pad(500000))
+        put(hu, 'Big.info', pad(600000)); b2 = snap(hu); assert 'from 40 icons' in run(hu, 'REMOVEGLOW')
+        assert os.path.getsize(os.path.join(hu, 'IconSwapGlow.undo1')) > 16 << 20 and snap(hu)['Big.info'] == b2['Big.info']
+        run(hu, 'UNDO'); assert snap(hu) == b2
         # moved on Workbench since: undo gives the picture back, not the old place
         p = os.path.join(fix, 'Tools.info'); d = bytearray(a['Tools.info']); d[58:66] = struct.pack('>II', 77, 88)
         open(p, 'wb').write(d); run(fix, 'UNDO')

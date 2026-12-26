@@ -5,8 +5,8 @@
  *   Icons  <drawers with GlowIcons>      [Choose...] [Add...]
  *   [x] Drawers [ ] Programs ...
  *   the old icons, ticked = will be replaced   |  Now    New
- *   [Pick icon...] [Use default] [Tick all] [Untick all] [For 3.1...]
- *   [Replace] [Undo] [Defaults...] [Export...] [About...]
+ *   [Pick icon...] [Use default] [Tick all] [Untick all] [For 3.1...] [Clean up]
+ *   [Replace] [Undo] [Remove glow] [Defaults...] [Export...] [About...]
  *   status line
  */
 #ifdef ICONSWAPGLOW_HOST
@@ -21,13 +21,13 @@
 
 enum { G_SCROLL = 1, G_FIX, G_FIXCHOOSE, G_ICONS, G_ICONSCHOOSE, G_ICONSADD,
        G_DRAWERS, G_PROGRAMS, G_DOCUMENTS, G_DISKS, G_GENERIC,
-       G_PICK, G_USEGENERIC, G_TICKALL, G_UNTICKALL, G_REPLACE, G_UNDO, G_ABOUT, G_DEFAULTS, G_EXPORT, G_PLANAR };
+       G_PICK, G_USEGENERIC, G_TICKALL, G_UNTICKALL, G_REPLACE, G_UNDO, G_ABOUT, G_DEFAULTS, G_EXPORT, G_PLANAR, G_REMOVE, G_TIDY };
 
 struct Gui {
     Env  *e;
     Swap *s;
     List_ l;
-    struct Gadget *gl, *g_fix, *g_icons, *g_gad[G_PLANAR + 1];
+    struct Gadget *gl, *g_fix, *g_icons, *g_gad[G_TIDY + 1];
     Item **row;                         /* the icons of the chosen kinds */
     LONG  cur, anchor;
     UBYTE kinds;
@@ -198,7 +198,7 @@ static void busy(struct Gui *g, BOOL on)
 {
     LONG i;
     g->tick = 0;
-    for (i = 0; i <= G_PLANAR; i++) gad_set(g->g_gad[i], g->l.w, GA_Disabled, on);
+    for (i = 0; i <= G_TIDY; i++) gad_set(g->g_gad[i], g->l.w, GA_Disabled, on);
     if (!on) buttons(g);
 #ifndef ICONSWAPGLOW_HOST
     {
@@ -385,8 +385,9 @@ static void export_pack(struct Gui *g)
     set_status(g, b);
 }
 
-/* GlowIcons with only a dot for older systems get a proper planar picture. */
-static void add_planar(struct Gui *g)
+/* GlowIcons with only a dot for older systems get a proper planar picture;
+ * remove: and the GlowIcon goes out of all of them. */
+static void add_planar(struct Gui *g, BOOL remove)
 {
     static char last[IS_PATHLEN];
     char b[IS_PATHLEN + 500], old[IS_PATHLEN], err[300];
@@ -394,7 +395,7 @@ static void add_planar(struct Gui *g)
     LONG n, how;
     if (!g->s->root[0]) choose_fix(g);
     if (!g->s->root[0]) return;
-    snprintf(b, sizeof(b), GS(MSG_PLANAR_ASK), g->s->root);
+    snprintf(b, sizeof(b), GS(remove ? MSG_REMOVE_ASK : MSG_PLANAR_ASK), g->s->root);
     how = ask(g->l.w, b, GS(MSG_PLANAR_BTNS));               /* the last one is 0 */
     if (!how) return;
     if (how == 1) {
@@ -403,15 +404,48 @@ static void add_planar(struct Gui *g)
         is_strlcpy(last, old, sizeof(last));
     }
     busy(g, TRUE);
-    n = swap_add_planar(g->s, g->s->root, how == 1 ? old : NULL, &failed, err, sizeof(err));
+    n = remove ? swap_remove_glow(g->s, g->s->root, how == 1 ? old : NULL, 0xFF, &failed, err, sizeof(err))
+               : swap_add_planar(g->s, g->s->root, how == 1 ? old : NULL, &failed, err, sizeof(err));
     busy(g, FALSE);
     if (n < 0) {
         if (err[0]) ask(g->l.w, err, GS(MSG_OK));
         set_status(g, g->s->stopped ? GS(MSG_STOPPED) : "");
         return;
     }
-    redraw(g);
-    result(g, MSG_PLANAR_DONE, (ULONG)n, failed, err);
+    if (remove && n) {                                       /* they are old icons now: into the list */
+        BOOL stopped = g->s->stopped;
+        rescan(g);
+        g->s->stopped = stopped;
+    } else redraw(g);
+    result(g, remove ? MSG_REMOVED : MSG_PLANAR_DONE, (ULONG)n, failed, err);
+    if (g->s->stopped) {
+        snprintf(b, sizeof(b), "%s %s", g->status, GS(MSG_STOPPED));
+        set_status(g, b);
+    }
+}
+
+static void tidy(struct Gui *g)
+{
+    char b[IS_PATHLEN + 500], err[300];
+    ULONG failed;
+    LONG n;
+    if (!g->s->root[0]) choose_fix(g);
+    if (!g->s->root[0]) return;
+    snprintf(b, sizeof(b), GS(MSG_TIDY_ASK), g->s->root);
+    if (!ask(g->l.w, b, GS(MSG_TIDY_BTNS))) return;
+    busy(g, TRUE);
+    n = swap_tidy(g->s, g->s->root, &failed, err, sizeof(err));
+    busy(g, FALSE);
+    if (n < 0) {
+        if (err[0]) ask(g->l.w, err, GS(MSG_OK));
+        set_status(g, g->s->stopped ? GS(MSG_STOPPED) : "");
+        return;
+    }
+    result(g, MSG_TIDIED, (ULONG)n, failed, err);
+    if (g->s->stopped) {
+        snprintf(b, sizeof(b), "%s %s", g->status, GS(MSG_STOPPED));
+        set_status(g, b);
+    }
 }
 
 static void undo(struct Gui *g)
@@ -528,16 +562,18 @@ static void gadget(struct Gui *g, struct Gadget *gad)
     case G_ABOUT:   about(g); break;
     case G_DEFAULTS: defaults(g); break;
     case G_EXPORT:   export_pack(g); break;
-    case G_PLANAR:   add_planar(g); break;
+    case G_PLANAR:   add_planar(g, FALSE); break;
+    case G_REMOVE:   add_planar(g, TRUE); break;
+    case G_TIDY:     tidy(g); break;
     }
 }
 
 static BOOL build(struct Gui *g)
 {
     static const LONG kl[5] = { MSG_DRAWERS, MSG_PROGRAMS, MSG_DOCUMENTS, MSG_DISKS, MSG_GENERIC };
-    static const LONG bl[10] = { MSG_BTN_PICK, MSG_BTN_GENERIC, MSG_BTN_TICKALL, MSG_BTN_UNTICKALL, MSG_BTN_PLANAR,
-                                MSG_BTN_REPLACE, MSG_BTN_UNDO, MSG_BTN_DEFAULTS, MSG_BTN_EXPORT, MSG_BTN_ABOUT };
-    static const UBYTE id[10] = { G_PICK, G_USEGENERIC, G_TICKALL, G_UNTICKALL, G_PLANAR, G_REPLACE, G_UNDO, G_DEFAULTS, G_EXPORT, G_ABOUT };
+    static const LONG bl[12] = { MSG_BTN_PICK, MSG_BTN_GENERIC, MSG_BTN_TICKALL, MSG_BTN_UNTICKALL, MSG_BTN_PLANAR, MSG_BTN_TIDY,
+                                MSG_BTN_REPLACE, MSG_BTN_UNDO, MSG_BTN_REMOVE, MSG_BTN_DEFAULTS, MSG_BTN_EXPORT, MSG_BTN_ABOUT };
+    static const UBYTE id[12] = { G_PICK, G_USEGENERIC, G_TICKALL, G_UNTICKALL, G_PLANAR, G_TIDY, G_REPLACE, G_UNDO, G_REMOVE, G_DEFAULTS, G_EXPORT, G_ABOUT };
     Env *e = g->e;
     struct Gadget *p;
     LONG x0 = e->bl + PAD, right, x, y, bh = e->fh + 4, lw, cw, aw, i, bw, wh, by, ch = bh < 11 ? 11 : bh;
@@ -571,11 +607,11 @@ static BOOL build(struct Gui *g)
 
     g->statusy = wh - e->bb - PAD - e->fh;
     by = g->statusy - 2 * (bh + PAD);
-    for (i = 0; i < 10; i++) {
-        LONG k = i % 5;
-        bw = (right - x0 - 4 * PAD) / 5;
+    for (i = 0; i < 12; i++) {
+        LONG k = i % 6;
+        bw = (right - x0 - 5 * PAD) / 6;
         p = g->g_gad[id[i]] = mk(e, p, BUTTON_KIND, GS(bl[i]), id[i], PLACETEXT_IN,
-                 x0 + k * (bw + PAD), by + (i < 5 ? 0 : bh + PAD), bw, bh, GA_Disabled, i < 7 && i != 4, 0, 0, 0, 0);
+                 x0 + k * (bw + PAD), by + (i < 6 ? 0 : bh + PAD), bw, bh, GA_Disabled, i < 8 && i != 4 && i != 5, 0, 0, 0, 0);
     }
 
     g->pw = (right - x0) / 6;

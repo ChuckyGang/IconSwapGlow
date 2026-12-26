@@ -57,6 +57,16 @@ for size in ('800x600', '640x256'):
     # export: from, to; the new drawer IconPack in a drawer that is not empty
     gui(tmp, size, start[:2] + ['gadid 20', 'set 2 ' + g, 'set 2 ' + tmp])
     assert sorted(c.snap(os.path.join(tmp, 'IconPack'))) == ['A.info', 'Ed.info', 'def_drawer.info', 'def_tool.info']
+    # remove glow: Cancel changes nothing, "Make it" does it, and the icons are in the list then
+    ga = c.snap(g); fixg = ['gadid %d' % FIXCH, 'set 2 ' + g]
+    gui(tmp, size, fixg + ['gadid 22', 'expect ALL icons', 'esc']); assert c.snap(g) == ga
+    o = gui(tmp, size, fixg + ['gadid 22', 'gadid 2', 'dump']); z = c.snap(g)
+    assert all(b'FORM' not in z[n] for n in ga) and 'total=2' in o             # the two drawers
+    gui(tmp, size, fixg + ['gadid %d' % UNDO]); assert c.snap(g) == ga
+    # clean up: Cancel, then for real
+    gui(tmp, size, fixg + ['gadid 23', 'expect neat rows', 'esc']); assert c.snap(g) == ga
+    o = gui(tmp, size, fixg + ['gadid 23', 'gadid 1', 'dump']); assert c.snap(g) != ga and 'DISABLED' not in o.split('"Undo"')[1].split('\n')[0]
+    gui(tmp, size, fixg + ['gadid %d' % UNDO]); assert c.snap(g) == ga
     # cancel, about, empty choices, quit
     gui(tmp, size, start + ['gadid %d' % PICK, 'expect Now', ] if 0 else start + key + ['gadid %d' % PICK, 'expect Pick an icon', 'esc',
         'gadid %d' % GENERIC, 'gadid %d' % TICKALL, 'gadid 18', 'expect github.com/ChuckyGang/IconSwapGlow', 'esc', 'wclick 9 5'])

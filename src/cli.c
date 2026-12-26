@@ -6,8 +6,11 @@
  *   IconSwapGlow <disk or drawer> UNDO
  *   IconSwapGlow <disk or drawer> EXPORT=<drawer>
  *   IconSwapGlow <disk or drawer> PLANAR [FROM=<old icons>]
+ *   IconSwapGlow <disk or drawer> REMOVEGLOW [FROM=<old icons>]
+ *   IconSwapGlow <disk or drawer> CLEANUP
  *
- * Without DRAWERS, PROGRAMS, DOCUMENTS or DISKS it is drawers only.
+ * Without DRAWERS, PROGRAMS, DOCUMENTS or DISKS it is drawers only, but
+ * for REMOVEGLOW all of them.
  * DEFAULTS uses the default icon of the kind where no name matches,
  * NEWICONS replaces NewIcons as well.
  */
@@ -25,9 +28,9 @@
 #include "version.h"
 #include "locale_support.h"
 
-#define TEMPLATE "WHERE,FROM/K,FROM2/K,LIST/S,REPLACE/S,UNDO/S,DRAWERS/S,PROGRAMS/S,DOCUMENTS/S,DISKS/S,DEFAULTS/S,NEWICONS/S,QUIET/S,EXPORT/K,PLANAR/S"
+#define TEMPLATE "WHERE,FROM/K,FROM2/K,LIST/S,REPLACE/S,UNDO/S,DRAWERS/S,PROGRAMS/S,DOCUMENTS/S,DISKS/S,DEFAULTS/S,NEWICONS/S,QUIET/S,EXPORT/K,PLANAR/S,REMOVEGLOW/S,CLEANUP/S"
 enum { A_WHERE, A_FROM, A_FROM2, A_LIST, A_REPLACE, A_UNDO, A_DRAWERS, A_PROGRAMS, A_DOCUMENTS, A_DISKS,
-       A_DEFAULTS, A_NEWICONS, A_QUIET, A_EXPORT, A_PLANAR, A_COUNT };
+       A_DEFAULTS, A_NEWICONS, A_QUIET, A_EXPORT, A_PLANAR, A_REMOVE, A_CLEANUP, A_COUNT };
 
 static void outf(const char *fmt, ...)
 {
@@ -67,7 +70,14 @@ LONG cli_run(void)
     if (!rda) return usage();
     for (i = 0, n = 0; i < A_COUNT; i++) if (a[i]) n++;
     if (!n) { FreeArgs(rda); return CLI_NO_ARGS; }
-    if (!a[A_WHERE] || (!a[A_UNDO] && !a[A_EXPORT] && !a[A_PLANAR] && !a[A_FROM] && !a[A_DEFAULTS])) { FreeArgs(rda); return usage(); }
+    if (a[A_DRAWERS])   kinds |= K_DRAWERS;
+    if (a[A_PROGRAMS])  kinds |= K_PROGRAMS;
+    if (a[A_DOCUMENTS]) kinds |= K_DOCUMENTS;
+    if (a[A_DISKS])     kinds |= K_DISKS;
+    if (!a[A_WHERE] || (!a[A_UNDO] && !a[A_EXPORT] && !a[A_PLANAR] && !a[A_REMOVE] && !a[A_CLEANUP] && !a[A_FROM] && !a[A_DEFAULTS])) { FreeArgs(rda); return usage(); }
+    /* they change the whole disk: not when something else is asked for as well */
+    if (a[A_CLEANUP] && (a[A_REMOVE] || a[A_FROM] || kinds)) { FreeArgs(rda); return usage(); }
+    if ((a[A_REMOVE] || a[A_CLEANUP]) && (a[A_LIST] || a[A_REPLACE] || a[A_UNDO] || a[A_EXPORT] || a[A_PLANAR])) { FreeArgs(rda); return usage(); }
 
     s = (Swap *)mem_alloc(sizeof(Swap));
     if (!s) { FreeArgs(rda); return RETURN_FAIL; }
@@ -93,18 +103,16 @@ LONG cli_run(void)
         if (failed) { outf(GS(MSG_FAILED), (unsigned long)failed, err); outf("\n"); rc = RETURN_ERROR; }
         goto done;
     }
-    if (a[A_PLANAR]) {
-        n = swap_add_planar(s, (const char *)a[A_WHERE], (const char *)a[A_FROM], &failed, err, sizeof(err));
-        if (n >= 0) { outf(GS(MSG_PLANAR_DONE), (unsigned long)n); outf("\n"); }
+    if (a[A_PLANAR] || a[A_REMOVE] || a[A_CLEANUP]) {
+        n = a[A_CLEANUP] ? swap_tidy(s, (const char *)a[A_WHERE], &failed, err, sizeof(err))
+          : a[A_REMOVE] ? swap_remove_glow(s, (const char *)a[A_WHERE], (const char *)a[A_FROM], kinds ? kinds : 0xFF, &failed, err, sizeof(err))
+                        : swap_add_planar(s, (const char *)a[A_WHERE], (const char *)a[A_FROM], &failed, err, sizeof(err));
+        if (n >= 0) { outf(GS(a[A_CLEANUP] ? MSG_TIDIED : a[A_REMOVE] ? MSG_REMOVED : MSG_PLANAR_DONE), (unsigned long)n); outf("\n"); }
         else if (err[0]) { outf("%s\n", err); rc = RETURN_ERROR; }
         if (s->stopped) { outf("%s\n", GS(MSG_STOPPED)); rc = RETURN_WARN; }
         if (failed) { outf(GS(MSG_FAILED), (unsigned long)failed, err); outf("\n"); rc = RETURN_ERROR; }
         goto done;
     }
-    if (a[A_DRAWERS])   kinds |= K_DRAWERS;
-    if (a[A_PROGRAMS])  kinds |= K_PROGRAMS;
-    if (a[A_DOCUMENTS]) kinds |= K_DOCUMENTS;
-    if (a[A_DISKS])     kinds |= K_DISKS;
     if (!kinds) kinds = K_DRAWERS;
 
     for (i = A_FROM; i <= A_FROM2; i++)

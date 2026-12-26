@@ -315,6 +315,37 @@ Pic *icon_decode(const Icon *ic)
     return p ? p : decode_planes(ic);
 }
 
+void icon_place(UBYTE *d, ULONG at, LONG x, LONG y) { wl(d + at, (ULONG)x); wl(d + at + 4, (ULONG)y); }
+
+void icon_size(const Icon *ic, UWORD *w, UWORD *h, UWORD *win)
+{
+    const UBYTE *f = ic->d + ic->form.off;
+    ULONG o, l, pos = 0;
+    const char *t;
+    *w = (UWORD)rw(ic->d + DO_GAD_W);
+    *h = (UWORD)rw(ic->d + DO_GAD_H);
+    *win = 0;
+    if (ic->drawer.len) {                                    /* off with the borders */
+        l = rw(ic->d + ic->drawer.off + 4);
+        if (l > 60 && l < 8192) *win = (UWORD)(l - 22);
+    }
+    for (o = 12; o + 10 <= ic->form.len; o += 8 + l + (l & 1)) {
+        l = rl(f + o + 4);
+        if (l > ic->form.len - o - 8) break;
+        if (memcmp(f + o, "FACE", 4) || l < 2) continue;
+        *w = (UWORD)(f[o + 8] + 1); *h = (UWORD)(f[o + 9] + 1);
+        break;
+    }
+    if (ic->fmt == FMT_NEWICON)
+        while ((t = next_tool(ic, &pos, &l)) != NULL)
+            if (l > 8 && !memcmp(t, "IM1=", 4)) {
+                if ((UBYTE)t[5] > 0x21 && (UBYTE)t[6] > 0x21) { *w = (UWORD)((UBYTE)t[5] - 0x21); *h = (UWORD)((UBYTE)t[6] - 0x21); }
+                break;
+            }
+    if (*w > 1024) *w = 1024;                                /* rubbish */
+    if (*h > 1024) *h = 1024;
+}
+
 /* ---- swapping -------------------------------------------------------------- */
 static BOOL is_newicon_tool(const char *t, ULONG len)
 {

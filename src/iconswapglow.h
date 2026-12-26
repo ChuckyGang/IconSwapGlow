@@ -40,6 +40,9 @@ UBYTE *plat_load(const char *path, ULONG *len);
 BOOL  plat_save(const char *path, const UBYTE *data, ULONG len);
 typedef struct PFile PFile;
 PFile *pf_append(const char *path);      /* create, or go on at the end */
+PFile *pf_open(const char *path);        /* to read */
+/* How much there was, less than len at the end of the file; -1 = error. */
+LONG  pf_read(PFile *f, void *buf, ULONG len);
 BOOL  pf_write(PFile *f, const void *buf, ULONG len);
 BOOL  pf_close(PFile *f);
 BOOL  plat_exists(const char *path);
@@ -49,6 +52,11 @@ BOOL  plat_mkdir(const char *path);      /* TRUE also if it is there already */
 /* Every plain file and directory (links are skipped); FALSE = cannot read. */
 typedef BOOL (*ScanFn)(void *ud, const char *name, BOOL isdir);
 BOOL  plat_scandir(const char *dir, ScanFn fn, void *ud);
+/* The disk a path is on ("Work:") and the drawer in it ("Foo/Bar", "" at the
+ * top), also when it was given as an assign. */
+BOOL  plat_volume(const char *path, char *vol, char *inside, ULONG size);
+/* How large Workbench writes a name below an icon. */
+void  plat_label(const char *s, LONG *w, LONG *h);
 LONG  plat_volumes(char name[][64], LONG max);
 void  plat_error(char *buf, ULONG size); /* why the last call failed */
 
@@ -85,6 +93,15 @@ typedef struct {
     UBYTE type, fmt;
     Part  drawer, img1, img2, deftool, tools, toolwin, drawer2, form;
 } Icon;
+
+/* Where the icon is in its window, and how far the drawer's own window is
+ * scrolled.  icon_place changes only that: d is the whole file. */
+#define ICON_POS    58                   /* LONG x, y */
+#define ICON_SCROLL (78 + 48)            /* the same, when there is a drawer part */
+void icon_place(UBYTE *d, ULONG at, LONG x, LONG y);
+/* The picture's size on the Workbench, and the inner width of the drawer's
+ * window, 0 = has none. */
+void icon_size(const Icon *ic, UWORD *w, UWORD *h, UWORD *win);
 
 BOOL icon_parse(Icon *ic, const UBYTE *d, ULONG len);
 
@@ -142,6 +159,8 @@ typedef struct {                         /* an icon that is not a GlowIcon */
     ULONG hash;
     UBYTE type, kind, fmt, how, tick, sel, done;
     Coll *coll;                          /* the new picture, NULL = none */
+    UWORD w, h, win, label;              /* swap_tidy: icon_size, width of the name */
+    LONG x, y;
 } Item;
 
 struct Block;
@@ -155,6 +174,7 @@ typedef struct Swap {
     ULONG nglow, nbad;                   /* GlowIcons already / unreadable */
     BOOL  stopped;
     BOOL  planar;                        /* swap_apply: only add planar pictures */
+    BOOL  strip;                         /* swap_apply: take the GlowIcon out */
     /* called often; FALSE = stop */
     BOOL  (*progress)(void *ud, const char *what, ULONG count);
     void *ud;
@@ -184,6 +204,13 @@ ULONG swap_apply(Swap *s, UBYTE kinds, ULONG *failed, char *err, ULONG errsize);
  * proper one: that of the icon with the same name below old, or one made
  * from the colour picture (also when old is NULL).  -1 = see err. */
 LONG  swap_add_planar(Swap *s, const char *root, const char *old, ULONG *failed, char *err, ULONG errsize);
+/* Take the GlowIcon out of the icons of these kinds below root, so that the
+ * planar picture is what is left.  Those with only a dot get one first, from
+ * old or made, as above.  The user's own default icons are left alone. */
+LONG  swap_remove_glow(Swap *s, const char *root, const char *old, UBYTE kinds, ULONG *failed, char *err, ULONG errsize);
+/* Put the icons in every drawer below root in neat rows, drawers first, then
+ * by name.  Not the disk's own icon and those left out on the Workbench. */
+LONG  swap_tidy(Swap *s, const char *root, ULONG *failed, char *err, ULONG errsize);
 /* Take back the newest replacement below root.  -1 = there is none. */
 BOOL  swap_can_undo(const char *root);
 LONG  swap_undo(Swap *s, const char *root, ULONG *failed, char *err, ULONG errsize);

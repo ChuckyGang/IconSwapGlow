@@ -5,12 +5,19 @@
 #include <dos/dosextens.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
+#include <graphics/gfxbase.h>
+#include <graphics/rastport.h>
+#include <graphics/text.h>
+#include <proto/graphics.h>
+#include <proto/diskfont.h>
 
 #include "iconswapglow.h"
 
 extern struct ExecBase   *SysBase;
 extern struct DosLibrary *DOSBase;
 static LONG lasterr;
+extern struct GfxBase    *GfxBase;            /* main.c closes it */
+struct Library *DiskfontBase;
 
 void *mem_alloc(ULONG size) { return AllocVec(size ? size : 1, MEMF_ANY | MEMF_CLEAR); }
 void  mem_free(void *p) { if (p) FreeVec(p); }
@@ -81,6 +88,20 @@ PFile *pf_append(const char *path)
     return (PFile *)f;
 }
 
+PFile *pf_open(const char *path)
+{
+    BPTR f = Open((STRPTR)path, MODE_OLDFILE);
+    if (!f) lasterr = IoErr();
+    return (PFile *)f;
+}
+
+LONG pf_read(PFile *f, void *buf, ULONG len)
+{
+    LONG n = Read((BPTR)f, buf, (LONG)len);
+    if (n < 0) lasterr = IoErr();
+    return n;
+}
+
 BOOL pf_write(PFile *f, const void *buf, ULONG len)
 {
     if (Write((BPTR)f, (APTR)buf, (LONG)len) == (LONG)len) return TRUE;
@@ -143,6 +164,56 @@ BOOL plat_scandir(const char *dir, ScanFn fn, void *ud)
     if (l) UnLock(l);
     if (fib) FreeDosObject(DOS_FIB, fib);
     return ok;
+}
+
+BOOL plat_volume(const char *path, char *vol, char *inside, ULONG size)
+{
+    BPTR l = Lock((STRPTR)path, SHARED_LOCK);
+    BOOL ok = FALSE;
+    ULONG i;
+    if (!l) { lasterr = IoErr(); return FALSE; }
+    if (NameFromLock(l, (STRPTR)vol, (LONG)size)) {
+        for (i = 0; vol[i] && vol[i] != ':'; i++) ;
+        if (vol[i]) { is_strlcpy(inside, vol + i + 1, size); vol[i + 1] = 0; ok = TRUE; }
+    } else lasterr = IoErr();
+    UnLock(l);
+    return ok;
+}
+
+/* The font for icons, from the Font preferences.  It stays open: a disk font
+ * that is closed may be thrown out, and there is only this one. */
+static struct TextFont *icon_font(void)
+{
+    struct TextAttr ta;
+    struct TextFont *f = NULL;
+    ULONG len, o, l;
+    UBYTE *d = plat_load("ENV:sys/wbfont.prefs", &len);
+    if (d && len > 12 && !memcmp(d, "FORM", 4) && !memcmp(d + 8, "PREF", 4))
+        for (o = 12; o + 8 <= len; o += 8 + l + (l & 1)) {
+            l = ((ULONG)d[o + 4] << 24) | ((ULONG)d[o + 5] << 16) | ((ULONG)d[o + 6] << 8) | d[o + 7];
+            if (l > len - o - 8) break;
+            if (memcmp(d + o, "FONT", 4) || l < 156 || d[o + 8 + 14] || d[o + 8 + 15]) continue;     /* FP_WBFONT is 0 */
+            d[o + 8 + 155] = 0;
+            ta.ta_Name = (STRPTR)(d + o + 8 + 28);
+            ta.ta_YSize = (UWORD)((d[o + 8 + 24] << 8) | d[o + 8 + 25]);
+            ta.ta_Style = 0;
+            ta.ta_Flags = 0;
+            DiskfontBase = OpenLibrary("diskfont.library", 36);
+            if (DiskfontBase) { f = OpenDiskFont(&ta); CloseLibrary(DiskfontBase); DiskfontBase = NULL; }
+            break;
+        }
+    mem_free(d);
+    return f ? f : GfxBase->DefaultFont;
+}
+
+void plat_label(const char *s, LONG *w, LONG *h)
+{
+    static struct RastPort rp;
+    static struct TextFont *font;
+    if (!GfxBase) GfxBase = (struct GfxBase *)OpenLibrary("graphics.library", 39);
+    if (GfxBase && !font && (font = icon_font()) != NULL) { InitRastPort(&rp); SetFont(&rp, font); }
+    if (font) { *w = TextLength(&rp, (CONST_STRPTR)s, strlen(s)); *h = font->tf_YSize; }
+    else { *w = 8 * (LONG)strlen(s); *h = 8; }
 }
 
 LONG plat_volumes(char name[][64], LONG max)

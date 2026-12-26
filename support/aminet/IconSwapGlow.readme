@@ -1,4 +1,4 @@
-Short:        Replace old icons with GlowIcons, in batch
+Short:        Replace old icons w/ GlowIcons, in batch
 Author:       John Hertell (direction), Claude Code (programming)
 Uploader:     chucky@thegang.nu (John Hertell)
 Type:         util/wb
@@ -35,6 +35,9 @@ WHAT IT DOES
     icons only, without tooltypes or other settings.
   - Gives GlowIcons that have only a dot for older systems, such as those
     of AmigaOS 3.2, a proper picture for Workbench 3.1 as well.
+  - Removes the GlowIcons from all icons on a disk, if you want the plain
+    ones back.
+  - Puts the icons in every drawer in neat rows, if you ask for it.
   - Undo puts the old icons back.
   - Everything can also be done from the Shell.
   - Localised through locale.library (translation template included).
@@ -58,6 +61,9 @@ SOURCE AND BUG REPORTS
 
 HISTORY
 
+ 0.5  New: "Remove glow" takes the GlowIcons out again and leaves plain icons.
+      New: "Clean up" puts the icons in every drawer in neat rows.
+      Undo needs much less memory after a large change.
  0.4  Replace keeps the old-style picture when the GlowIcon has only a dot.
       New: "For 3.1..." adds old-style pictures to GlowIcons.
  0.3  First version on Aminet.
