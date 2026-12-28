@@ -234,6 +234,18 @@ Pic *load_pic_fmt(const char *path, UBYTE *fmt)
     return p;
 }
 
+Pic *load_pic_planar(const char *path, BOOL *dot)
+{
+    ULONG len;
+    Icon ic;
+    Pic *p = NULL;
+    UBYTE *d = plat_load(path, &len);
+    *dot = TRUE;
+    if (d && icon_parse(&ic, d, len)) { *dot = !icon_has_planar(&ic); p = icon_decode_planar(&ic); }
+    mem_free(d);
+    return p;
+}
+
 Pic *load_pic(const char *path) { UBYTE f; return load_pic_fmt(path, &f); }
 
 /* ---- the list --------------------------------------------------------- */

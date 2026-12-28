@@ -33,6 +33,8 @@ What an icon gets:
 * **Default if no match** turns the default icon on or off.
 * GlowIcons are listed too, but never ticked for you, also not by **Tick all**. Tick
   one yourself, or pick a picture for it, if you want another.
+* An icon can have two pictures: the GlowIcon, and the old-style one for systems that
+  do not know GlowIcons. Click the picture under **Now** to see the other one.
 * Click the picture under **New** to choose another one, the same as
   **Pick icon...**
 * **Pick icon...** shows icons as pictures, in two views. **Collection** has those
@@ -43,6 +45,8 @@ What an icon gets:
   lines. Shift-click selects a range, Ctrl-click adds one line,
   Ctrl-A selects all.
 * The space bar ticks and unticks the selected lines.
+* **Find empty** shows only the icons without an old-style picture (none, or just a
+  dot), of every kind, and selects them. Click it again to see all icons.
 * **Hide unticked** shows only the icons that will be changed, to check them before
   **Replace**. A line you untick there stays until the list is drawn anew, in case
   it was a mistake. **Tick all** and **Tick NewIcons** also tick hidden icons.
@@ -62,9 +66,10 @@ defaults, and it remembers them:
 
 * **Defaults...** shows them, one for each kind. **Choose...** picks one from
   pictures, **Clear** removes it.
-* **Fill the empty ones from...** looks through a drawer or disk, for example a
+* **Take them from...** looks through a drawer or disk, for example a
   Workbench with GlowIcons, and takes the default icons it has (`def_drawer`,
-  `def_tool`...). The ones you have set already stay.
+  `def_tool`...). If you have set some already, it asks whether to
+  replace them or to fill only the empty ones.
 * In the **Pick icon...** window, **Make default** makes the picture you clicked
   the default for the kind shown at the top left.
 
@@ -117,7 +122,7 @@ as a little square.
 * **Replace** never changes the old-style picture, unless that is only a dot itself.
 * **For 3.1...** gives the GlowIcons on a disk that have only a dot a proper
   old-style picture. It takes the one of an old icon with the same name, from a
-  drawer you choose. If there is none, or if you choose **Make it**, it makes one
+  drawer you choose. If there is none, or if you choose **Convert**, it makes one
   in four colours from the GlowIcon.
 
 **Undo** takes back both.
@@ -126,8 +131,22 @@ as a little square.
 
 **Remove glow** takes the GlowIcon out of **all** icons on the disk or in the
 drawer you chose under **Fix**, whatever kinds are ticked. The icons themselves
-stay, with their old-style picture. Those that have only a dot get a proper
-picture first, in the same two ways as with **For 3.1...**.
+stay, with the old-style picture that is inside them.
+
+If some have only a dot there, it says how many and asks what those should get:
+
+* **Default icon**: a plain icon in four colours for its kind: disk, drawer,
+  program, document or trashcan.
+* **Old icons...**: the picture of an old icon with the same name, from a drawer you
+  choose. Those without a match get the default icon.
+* **Convert**: the GlowIcon itself, as a picture in four colours.
+* **Skip**: nothing. They stay GlowIcons, and are selected in the list afterwards, so
+  you can see which they are.
+
+The plain default icons are part of the program. To use others, put them in the
+drawer `ENVARC:IconSwapGlow/Plain`, as `def_disk.info`, `def_drawer.info`,
+`def_tool.info`, `def_project.info` and `def_trashcan.info`. They need a proper
+old-style picture.
 
 This includes collections and packs of GlowIcons that are stored there. Your own
 default icons (`ENVARC:IconSwapGlow`) are left alone, and so are OS 4 and PNG
@@ -188,7 +207,9 @@ IconSwapGlow SYS: CLEANUP                                 icons in neat rows in 
 `DRAWERS` (default), `PROGRAMS`, `DOCUMENTS` and `DISKS` choose the kinds,
 `FROM2=` a second collection, `DEFAULTS` the default icon where no name matches,
 `NEWICONS` replaces NewIcons too, `QUIET` prints less. `REMOVEGLOW` does all kinds
-unless you name some, and takes `FROM=` for old icons like `PLANAR`.
+unless you name some, and takes `FROM=` for old icons like `PLANAR`. Icons without an
+old-style picture get a plain default icon, or with `CONVERT` one made from the
+GlowIcon; `SKIP` leaves them alone.
 
 ## Translations
 

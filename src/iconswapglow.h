@@ -114,6 +114,7 @@ typedef struct {
     UBYTE pal[768];
 } Pic;
 Pic  *icon_decode(const Icon *ic);
+Pic  *icon_decode_planar(const Icon *ic);  /* the old-style picture, whatever else there is */
 void  pic_free(Pic *p);
 
 /* The planar picture is what systems without GlowIcons show.  Many GlowIcons
@@ -122,6 +123,8 @@ BOOL  icon_has_planar(const Icon *ic);
 /* An icon file with nothing but a planar picture, in the four Workbench
  * colours, made from the colour picture. */
 UBYTE *icon_make_planar(const Icon *pic, ULONG *len);
+/* The same with our own plain picture for a drawer, a program... */
+UBYTE *icon_plain(UBYTE type, ULONG *len);
 /* An icon has up to three pictures: planar, NewIcon (in tooltypes), GlowIcon.
  * A new .info file: everything of `base` with the GlowIcon of `pic`, the
  * planar picture of `planar` (NULL = that of pic) and the NewIcon of `ni`
@@ -170,11 +173,16 @@ typedef struct {                         /* an icon that can get a picture */
     const char *name;
     ULONG hash;
     UBYTE type, kind, fmt, how, tick, sel, done;
+    UBYTE dot;                           /* has no planar picture, or only a dot */
     Coll *coll;                          /* the new picture, NULL = none */
     Coll *own;                           /* its own NewIcon */
     UWORD w, h, win, label;              /* swap_tidy: icon_size, width of the name */
     LONG x, y;
 } Item;
+
+/* What swap_remove_glow gives an icon with only a dot: the plain default icon,
+ * one made from the GlowIcon, or nothing: then it keeps its GlowIcon. */
+enum { DOT_DEFAULT, DOT_CONVERT, DOT_SKIP };
 
 struct Block;
 typedef struct Swap {
@@ -189,6 +197,10 @@ typedef struct Swap {
     BOOL  all;                           /* swap_scan: GlowIcons into the list too, never ticked by themselves */
     BOOL  planar;                        /* swap_apply: only add planar pictures */
     BOOL  strip;                         /* swap_apply: take the GlowIcon out */
+    UBYTE dots;                          /* DOT_..., for strip */
+    ULONG nskip;                         /* swap_remove_glow: left alone, DOT_SKIP */
+    UBYTE *plain[ICT_TRASH + 1];         /* the plain default icons, for strip */
+    ULONG plainlen[ICT_TRASH + 1];
     /* called often; FALSE = stop */
     BOOL  (*progress)(void *ud, const char *what, ULONG count);
     void *ud;
@@ -204,9 +216,15 @@ Coll *swap_pick(Swap *s, const char *path);
 /* Keep this picture as the default for the type.  FALSE = plat_error(). */
 BOOL  swap_set_default(Swap *s, UBYTE type, const Coll *c);
 BOOL  swap_clear_default(Swap *s, UBYTE type);           /* swap_match afterwards */
-/* Take the missing defaults from the def_ icons below dir.  Returns how
- * many, -1 = cannot read or write. */
-LONG  swap_fill_defaults(Swap *s, const char *dir);
+/* Take the defaults from the def_ icons below dir.  When some of them are set
+ * already, to another picture, ask_set says what to do: it gets how many are,
+ * and how many are empty.  Returns how many were taken, -1 = cannot read or
+ * write, FILL_STOPPED = cancelled, nothing changed. */
+#define FILL_CANCEL  0
+#define FILL_ALL     1
+#define FILL_EMPTY   2
+#define FILL_STOPPED (-2)
+LONG  swap_fill_defaults(Swap *s, const char *dir, LONG (*ask_set)(void *ud, ULONG set, ULONG empty), void *ud);
 void  swap_free(Swap *s);
 void  swap_free_items(Swap *s);
 void  swap_free_coll(Swap *s);
@@ -224,9 +242,13 @@ ULONG swap_apply(Swap *s, UBYTE kinds, ULONG *failed, char *err, ULONG errsize);
  * from the colour picture (also when old is NULL).  -1 = see err. */
 LONG  swap_add_planar(Swap *s, const char *root, const char *old, ULONG *failed, char *err, ULONG errsize);
 /* Take the GlowIcon out of the icons of these kinds below root, so that the
- * planar picture is what is left.  Those with only a dot get one first, from
- * old or made, as above.  The user's own default icons are left alone. */
-LONG  swap_remove_glow(Swap *s, const char *root, const char *old, UBYTE kinds, ULONG *failed, char *err, ULONG errsize);
+ * planar picture is what is left.  Those with only a dot get that of the icon
+ * with the same name below old (NULL = do not look), else what dots says.
+ * The user's own default icons are left alone. */
+LONG  swap_remove_glow(Swap *s, const char *root, const char *old, UBYTE dots, UBYTE kinds, ULONG *failed, char *err, ULONG errsize);
+/* How many swap_remove_glow would find, by the list of swap_scan with `all`,
+ * and how many of them have only a dot. */
+ULONG swap_count_glow(const Swap *s, ULONG *dots);
 /* Put the icons in every drawer below root in neat rows, drawers first, then
  * by name.  Not the disk's own icon and those left out on the Workbench. */
 LONG  swap_tidy(Swap *s, const char *root, ULONG *failed, char *err, ULONG errsize);

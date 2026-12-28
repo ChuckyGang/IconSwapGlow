@@ -62,6 +62,15 @@ SOURCE AND BUG REPORTS
 
 HISTORY
 
+ 0.6  "Remove glow" asks what icons without an old-style picture should get: a
+      plain default icon, the picture of an old icon, the GlowIcon in four
+      colours, or nothing. Shell: REMOVEGLOW with CONVERT or SKIP.
+      New: "Find empty" lists the icons that have no old-style picture.
+      New: a click on the picture "Now" shows the old-style picture.
+      "Defaults...": taking the default icons from a drawer asks whether to
+      replace the ones that are set already.
+      The program's own icon has its old white picture again for systems
+      that do not know GlowIcons.
  0.5  New: "Remove glow" takes the GlowIcons out again and leaves plain icons.
       New: "Clean up" puts the icons in every drawer in neat rows.
       Packs: "Put back" gives the icons that had a GlowIcon the same one

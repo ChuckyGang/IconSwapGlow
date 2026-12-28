@@ -270,12 +270,35 @@ def synthetic():
         for n in ('P/IconSwapGlow/def_tool.info', 'P/IconSwapGlow/Other.info', 'NotIconSwapGlow/def_tool.info'): put(rg, n, icon(3, 20, 20, glow=2))
         b2 = snap(rg); gone = {'Full.info', 'D/Dot.info', 'Doc.info', 'Disk.info', 'Both.info', 'P/IconSwapGlow/Other.info', 'NotIconSwapGlow/def_tool.info'}
         for bad in ('LIST', 'REPLACE', 'UNDO', 'PLANAR'): run(rg, 'REMOVEGLOW', bad, rc=10); assert snap(rg) == b2
-        assert 'from 7 icons' in run(rg, 'REMOVEGLOW', rc=10); z = snap(rg)
+        assert 'from 7 icons' in run(rg, 'REMOVEGLOW', 'CONVERT', rc=10); z = snap(rg)
         assert {n for n in b2 if z[n] != b2[n]} == gone and set(z) - set(b2) == {'IconSwapGlow.undo1'}
         for n in gone: assert parse(z[n])[0] == parse(b2[n])[0] and b'FORM' not in z[n], n
         assert z['Full.info'] == big[:big.index(b'FORM')] and z['Both.info'] == icon(3, 20, 20, tools=ni)
         assert parse(z['D/Dot.info'])[1]['size'][:4] == struct.pack('>HH', 40, 40)
         run(rg, 'UNDO'); assert snap(rg) == b2; os.remove(os.path.join(rg, 'Broken.info')); del b2['Broken.info']
+        # a dot gets the plain default icon of its kind, or is left alone with SKIP; everything else is the same
+        for i, t in enumerate((1, 3, 4, 5)): put(rg, 'K/%d.info' % t, dot(t, 7, tools=[b'T=1'], x=t))
+        put(rg, 'P/IconSwapGlow/Plain/def_tool.info', icon(3, 20, 20, glow=2)); b2 = snap(rg); sizes = {1: (44, 26), 2: (52, 20), 3: (48, 24), 4: (36, 26), 5: (40, 26)}
+        dots = {'D/Dot.info': 2, **{'K/%d.info' % t: t for t in (1, 3, 4, 5)}}; pixels = set()
+        for bad in (['CONVERT', 'SKIP'],): run(rg, 'REMOVEGLOW', *bad, rc=10); assert snap(rg) == b2
+        for bad in ('CONVERT', 'SKIP'): run(rg, 'PLANAR', bad, rc=10); assert snap(rg) == b2
+        out = run(rg, 'REMOVEGLOW'); z = snap(rg); assert 'from 11 icons' in out and 'skipped' not in out
+        assert {n for n in b2 if z[n] != b2[n]} == gone | set(dots) and z['Full.info'] == big[:big.index(b'FORM')]
+        for n, t in dots.items():
+            k, p2 = parse(z[n]); assert k == parse(b2[n])[0] and not p2['form'] and p2['size'] == struct.pack('>HHH', *sizes[t], 4) and any(p2[1][20:]) and 2 not in p2, n
+            assert len(p2[1]) == 20 + 4 * ((sizes[t][0] + 15) // 16) * sizes[t][1]; pixels.add(p2[1])
+        assert len(pixels) == 5; run(rg, 'UNDO'); assert snap(rg) == b2
+        out = run(rg, 'REMOVEGLOW', 'SKIP'); z = snap(rg); assert 'from 6 icons' in out and '5 skipped' in out and all(z[n] == b2[n] for n in dots)
+        assert {n for n in b2 if z[n] != b2[n]} == gone - set(dots); run(rg, 'UNDO'); assert '1 skipped' in run(rg, 'REMOVEGLOW', 'SKIP', 'DRAWERS'); assert snap(rg) == b2
+        # the user's own in Plain go first, but not one that is only a dot itself
+        pd = os.path.join(tmp, 'pd'); put(pd, 'Plain/def_tool.info', icon(3, 25, 17, second=True, glow=4)); put(pd, 'Plain/def_disk.info', dot(1, 4)); put(pd, 'Plain/def_project.info', b'rubbish')
+        run(rg, 'REMOVEGLOW', env={'ICONSWAPGLOW_DEFAULTS': pd}); z = snap(rg); sz = lambda n: struct.unpack('>HH', parse(z[n])[1]['size'][:4])
+        assert sz('K/3.info') == (25, 17) and 2 in parse(z['K/3.info'])[1] and b'FORM' not in z['K/3.info'] and sz('K/1.info') == (44, 26) and sz('K/4.info') == (36, 26); run(rg, 'UNDO')
+        # an old icon with the same name first, then the default one, or skipped
+        put(olds, '3.info', icon(3, 27, 11))
+        run(rg, 'REMOVEGLOW', 'FROM=' + olds); z = snap(rg); assert sz('K/3.info') == (27, 11) and sz('K/4.info') == (36, 26); run(rg, 'UNDO')
+        out = run(rg, 'REMOVEGLOW', 'SKIP', 'FROM=' + olds); z = snap(rg); assert '4 skipped' in out and sz('K/3.info') == (27, 11) and z['K/4.info'] == b2['K/4.info']; run(rg, 'UNDO')
+        assert snap(rg) == b2; shutil.rmtree(os.path.join(rg, 'K')); os.remove(os.path.join(rg, 'P/IconSwapGlow/Plain/def_tool.info')); b2 = snap(rg)
         put(olds, 'Dot.info', icon(2, 23, 15)); put(olds, 'Full.info', icon(3, 9, 9))
         run(rg, 'REMOVEGLOW', 'DRAWERS', 'FROM=' + olds); z = snap(rg)
         assert {n for n in b2 if z[n] != b2[n]} == {'D/Dot.info'} and parse(z['D/Dot.info'])[1]['size'][:4] == struct.pack('>HH', 23, 15)

@@ -57,7 +57,7 @@ MSG_CLI_SUM
 ;
 ; Shell help. %s = program name and version. Keep the key words.
 MSG_CLI_USAGE
-%s - gives old icons the picture of a GlowIcon\nIconSwapGlow <disk or drawer> FROM=<GlowIcons> [FROM2=<more>]    show what would change\nIconSwapGlow <disk or drawer> FROM=<GlowIcons> REPLACE           change it\nIconSwapGlow <disk or drawer> UNDO                               take the last change back\nIconSwapGlow <disk or drawer> EXPORT=<drawer>                    save its GlowIcons as a pack\nIconSwapGlow <disk or drawer> PUTBACK=<pack>                     give the same icons those GlowIcons again\nIconSwapGlow <disk or drawer> PLANAR [FROM=<old icons>]          give GlowIcons a picture for 3.1\nIconSwapGlow <disk or drawer> REMOVEGLOW [FROM=<old icons>]      back to plain icons, all kinds\nIconSwapGlow <disk or drawer> CLEANUP                            icons in neat rows in every drawer\nWhich icons: DRAWERS (default) PROGRAMS DOCUMENTS DISKS\nDEFAULTS: the default icon where no name matches. NEWICONS: replace NewIcons too.\nDefault icons are in ENVARC:IconSwapGlow: def_drawer, def_tool, def_project, def_disk.\nWithout arguments IconSwapGlow opens its window.\nhttps://github.com/ChuckyGang/IconSwapGlow\n
+%s - gives old icons the picture of a GlowIcon\nIconSwapGlow <disk or drawer> FROM=<GlowIcons> [FROM2=<more>]    show what would change\nIconSwapGlow <disk or drawer> FROM=<GlowIcons> REPLACE           change it\nIconSwapGlow <disk or drawer> UNDO                               take the last change back\nIconSwapGlow <disk or drawer> EXPORT=<drawer>                    save its GlowIcons as a pack\nIconSwapGlow <disk or drawer> PUTBACK=<pack>                     give the same icons those GlowIcons again\nIconSwapGlow <disk or drawer> PLANAR [FROM=<old icons>]          give GlowIcons a picture for 3.1\nIconSwapGlow <disk or drawer> REMOVEGLOW [FROM=<old icons>]      back to plain icons, all kinds\n    without an old picture: a plain default icon, or CONVERT the GlowIcon, or SKIP\nIconSwapGlow <disk or drawer> CLEANUP                            icons in neat rows in every drawer\nWhich icons: DRAWERS (default) PROGRAMS DOCUMENTS DISKS\nDEFAULTS: the default icon where no name matches. NEWICONS: replace NewIcons too.\nDefault icons are in ENVARC:IconSwapGlow: def_drawer, def_tool, def_project, def_disk.\nWithout arguments IconSwapGlow opens its window.\nhttps://github.com/ChuckyGang/IconSwapGlow\n
 ;
 ;--------------------------------------------------------------------------
 ; Main window
@@ -223,7 +223,7 @@ MSG_BTN_CLEAR
 Clear
 ;
 MSG_BTN_FILL
-Fill the empty ones from...
+Take them from...
 ;
 MSG_DEFAULTS_HELP
 Used for icons that have no match in the collection.
@@ -233,7 +233,19 @@ MSG_FILLED
 %lu default icons found and set.
 ;
 MSG_FILLED_NONE
-No more def_ icons found there. Use "Choose..." to pick them yourself.
+No other def_ icons found there. Use "Choose..." to pick them yourself.
+;
+; default icons were found, but some kinds have one already: how many
+MSG_FILL_ASK
+Default icons that are set already: %lu\nReplace them with the ones found there?
+;
+; the buttons of MSG_FILL_ASK
+MSG_FILL_BTNS
+Replace|Only the empty ones|Cancel
+;
+; the same, when none is empty
+MSG_FILL_BTNS_ALL
+Replace|Cancel
 ;
 ; button: save all GlowIcons of a disk in a drawer, or put them back; and the
 ; two windows for saving
@@ -256,11 +268,11 @@ For 3.1...
 ;
 ; the question it asks. %s = the disk or drawer
 MSG_PLANAR_ASK
-Many GlowIcons have only a dot for systems that\ndo not know GlowIcons, such as AmigaOS 3.1.\n\nThis gives those in\n%s\na proper old-style picture as well.\nThe colour picture stays as it is.\n\nTake it from old icons with the same name,\nor make it from the colour picture?
+Many GlowIcons have only a dot for systems that\ndo not know GlowIcons, such as AmigaOS 3.1.\nThis gives those in\n%s\na proper old-style picture as well.\n\nCopy it from old icons with the same name, or\nconvert the GlowIcon to a four-colour picture?
 ;
 ; its three buttons, in this order, with | between them
 MSG_PLANAR_BTNS
-Choose old icons...|Make it|Cancel
+Old icons...|Convert|Cancel
 ;
 MSG_TITLE_PLANAR
 Where are the old icons?
@@ -272,10 +284,9 @@ MSG_PLANAR_DONE
 MSG_BTN_REMOVE
 Remove glow
 ;
-; the question it asks. %s = the disk or drawer. Its buttons are those of
-; MSG_PLANAR_BTNS
+; the question it asks. %s = the disk or drawer. MSG_REMOVE_DOTS can follow
 MSG_REMOVE_ASK
-This removes the GlowIcon from ALL icons in\n%s\nalso in the drawers in it, and of every kind.\nThe icons stay, with their old-style picture.\n"Undo" takes it back.\n\nSome have only a dot as old-style picture.\nTake a picture from old icons with the same name,\nor make it from the colour picture?
+This removes the GlowIcon from ALL icons in\n%s\nalso in the drawers in it, and of every kind.\nThey go back to the old-style picture inside them.\n"Undo" takes it back.
 ;
 MSG_REMOVED
 GlowIcon removed from %lu icons.
@@ -341,4 +352,53 @@ There are no NewIcons in the list.
 ; a tick box: show only the icons that will be changed
 MSG_HIDE
 Hide unticked
+;
+; the buttons of MSG_REMOVE_ASK when every icon has an old-style picture
+MSG_REMOVE_BTNS
+Remove|Cancel
+;
+; comes after MSG_REMOVE_ASK when some have none: how many, of how many.
+; It asks for one of the buttons in MSG_DOTS_BTNS
+MSG_REMOVE_DOTS
+\n\n%lu of the %lu have only a dot there. Give those\na plain default icon, the picture of an old icon\nwith the same name, the GlowIcon converted to\nfour colours, or skip them?
+;
+; five buttons, in this order, with | between them
+MSG_DOTS_BTNS
+Default icon|Old icons...|Convert|Skip|Cancel
+;
+; comes after MSG_REMOVED. %lu = how many
+MSG_SKIPPED
+%lu skipped: they have no old-style picture.
+;
+MSG_NONE_HERE
+There are no GlowIcons here.
+;
+; in the list: a GlowIcon with only a dot as old-style picture. Keep it short
+MSG_HOW_DOT
+GlowIcon, no old picture
+;
+; below the picture "Now": which of the pictures in the file it is. A click on
+; the picture shows the other one. About 26 characters
+MSG_NOW_GLOW
+Now: GlowIcon (click it)
+;
+MSG_NOW_NEWICON
+Now: NewIcon (click it)
+;
+MSG_NOW_PLAIN
+Now: old-style picture
+;
+MSG_NOW_DOT
+Now: old-style, only a dot
+;
+; button: list only the icons without an old-style picture, or all again. Short
+MSG_BTN_EMPTY
+Find empty
+;
+; %lu = how many
+MSG_EMPTY_FOUND
+%lu have no old-style picture. "Find empty" again: show all.
+;
+MSG_EMPTY_NONE
+Every icon in the list has an old-style picture.
 ;

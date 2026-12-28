@@ -202,14 +202,19 @@ static BOOL is_info(const char *name)
     return l > 5 && !is_stricmp(name + l - 5, ".info");
 }
 
+/* The drawer of `name` in rel ends in dir, which has a slash at the end. */
+static BOOL in_dir(const char *rel, const char *name, const char *dir)
+{
+    ULONG l = strlen(rel) - strlen(name), n = strlen(dir);
+    return l >= n && !is_strnicmp(rel + l - n, dir, n) && (l == n || rel[l - n - 1] == '/');
+}
+
 /* The user's default icons when the drawer above them is looked through:
  * SYS:Prefs/Env-Archive/IconSwapGlow is the same as ENVARC:IconSwapGlow. */
 static BOOL is_default(const char *rel, const char *name)
 {
-    static const char dir[] = "IconSwapGlow/";
-    ULONG l = strlen(rel) - strlen(name), n = sizeof(dir) - 1;
     UBYTE t;
-    if (l < n || is_strnicmp(rel + l - n, dir, n) || (l > n && rel[l - n - 1] != '/')) return FALSE;
+    if (!in_dir(rel, name, "IconSwapGlow/") && !in_dir(rel, name, "IconSwapGlow/Plain/")) return FALSE;
     for (t = 1; t <= ICT_TRASH; t++) if (!is_stricmp(name, defname[t])) return TRUE;
     return FALSE;
 }
@@ -256,6 +261,7 @@ static void look_at(struct Walk *w, const char *name)
             t->type = ic.type;
             t->kind = type_kind(ic.type);
             t->fmt = ic.fmt;
+            t->dot = !icon_has_planar(&ic);
             if (w->what == W_SCAN && ic.fmt == FMT_GLOW) s->nglow++;
             s->item[s->nitem++] = t;
         } else { mem_free(t); w->nomem = TRUE; }
@@ -426,29 +432,39 @@ BOOL swap_clear_default(Swap *s, UBYTE type)
     return TRUE;
 }
 
-LONG swap_fill_defaults(Swap *s, const char *dir)
+LONG swap_fill_defaults(Swap *s, const char *dir, LONG (*ask_set)(void *ud, ULONG set, ULONG empty), void *ud)
 {
     Swap *f = (Swap *)mem_alloc(sizeof(Swap));
-    LONG n = -1;
+    Coll *src[ICT_TRASH + 1];
+    LONG n = -1, how = FILL_EMPTY;
+    ULONG i, set = 0, empty = 0;
     UBYTE t;
-    ULONG i;
     if (!f) return -1;
     f->progress = s->progress;
     f->ud = s->ud;
     f->newicons = TRUE;
     if (swap_collect(f, dir, 0)) {
         n = 0;
-        for (t = 1; t <= ICT_TRASH && !f->stopped; t++) {
+        for (t = 1; t <= ICT_TRASH; t++) {
             Coll *c = NULL;
-            if (s->def[t].path) continue;
             for (i = 0; i < f->ncoll; i++) {
                 if (t == ICT_DISK && !is_stricmp(f->coll[i]->name, "def_harddisk.info")) { c = f->coll[i]; break; }
                 if (!c && !is_stricmp(f->coll[i]->name, defname[t])) c = f->coll[i];
             }
+            if (c && s->def[t].path && c->crc == s->def[t].crc) c = NULL;     /* has this picture already */
+            src[t] = c;
             if (!c) continue;
-            if (!swap_set_default(s, t, c)) { n = -1; break; }
+            if (s->def[t].path) set++;
+            else empty++;
+        }
+        if (f->stopped) how = FILL_CANCEL;
+        else if (set) how = ask_set(ud, set, empty);
+        for (t = 1; t <= ICT_TRASH && how != FILL_CANCEL; t++) {
+            if (!src[t] || (s->def[t].path && how != FILL_ALL)) continue;
+            if (!swap_set_default(s, t, src[t])) { n = -1; break; }
             n++;
         }
+        if (how == FILL_CANCEL) n = FILL_STOPPED;
     }
     swap_free(f);
     mem_free(f);
@@ -518,6 +534,24 @@ static UBYTE *make_new(const Icon *old, const Icon *pic, const Icon *planar, con
     return NULL;
 }
 
+/* The plain default icons: the user's own, in the drawer Plain with the other
+ * defaults, or ours.  Those must have a real planar picture. */
+static void load_plain(Swap *s)
+{
+    char dir[IS_PATHLEN], sub[IS_PATHLEN], path[IS_PATHLEN];
+    UBYTE t;
+    plat_defdir(dir, sizeof(dir));
+    is_join(sub, sizeof(sub), dir, "Plain");
+    for (t = 1; t <= ICT_TRASH; t++) {
+        Icon ic;
+        UBYTE *d;
+        is_join(path, sizeof(path), sub, defname[t]);
+        d = plat_load(path, &s->plainlen[t]);
+        if (d && (s->plainlen[t] > ICON_MAX || !icon_parse(&ic, d, s->plainlen[t]) || !icon_has_planar(&ic))) { mem_free(d); d = NULL; }
+        s->plain[t] = d ? d : icon_plain(t, &s->plainlen[t]);
+    }
+}
+
 /* The icon without its GlowIcon.  A NewIcon that is in it too stays. */
 static UBYTE *make_plain(const Icon *old, const Icon *planar, ULONG *len)
 {
@@ -539,7 +573,14 @@ static UBYTE *make_plain(const Icon *old, const Icon *planar, ULONG *len)
 
 static UBYTE *new_file(const Swap *s, const Icon *old, const Icon *pic, ULONG *len)
 {
-    if (s->strip)  return make_plain(old, pic, len);
+    Icon def;
+    if (s->strip) {
+        if (!pic && s->dots == DOT_DEFAULT && !icon_has_planar(old)) {
+            if (!s->plain[old->type] || !icon_parse(&def, s->plain[old->type], s->plainlen[old->type])) return NULL;
+            pic = &def;
+        }
+        return make_plain(old, pic, len);
+    }
     if (s->planar) return make_new(old, old, pic, old, len);
     return make_new(old, pic, NULL, old, len);
 }
@@ -610,6 +651,7 @@ ULONG swap_apply(Swap *s, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
             LONG r = commit(undo, "ISU1", &begun, path, t->path, old, oldlen, new, newlen, err, errsize);
             if (r < 0) { mem_free(old); mem_free(new); (*failed)++; break; }
             ok = r > 0;
+            if (ok && icon_parse(&pi, new, newlen)) t->dot = !icon_has_planar(&pi);
         }
         mem_free(old);
         mem_free(new);
@@ -623,7 +665,34 @@ out:
     return done;
 }
 
-static LONG convert(Swap *s, const char *root, const char *old, BOOL strip, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
+ULONG swap_count_glow(const Swap *s, ULONG *dots)
+{
+    ULONG i, n = 0;
+    *dots = 0;
+    for (i = 0; i < s->nitem; i++) {
+        const Item *t = s->item[i];
+        if ((t->fmt != FMT_GLOW && !t->done) || is_default(t->path, t->name)) continue;
+        n++;
+        if (t->dot) (*dots)++;
+    }
+    return n;
+}
+
+/* The list of swap_scan is in order: tell it what an icon has now. */
+static void set_dot(Swap *s, const Item *t)
+{
+    ULONG a = 0, b = s->nitem;
+    while (a < b) {
+        ULONG m = (a + b) / 2;
+        int c = item_cmp(s->item[m], t);
+        if (!c) { s->item[m]->dot = t->dot; return; }
+        if (c < 0) a = m + 1; else b = m;
+    }
+}
+
+/* strip: take the GlowIcons out, dots says what to do without a planar
+ * picture.  Else only give those a picture. */
+static LONG convert(Swap *s, const char *root, const char *old, BOOL strip, UBYTE dots, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
 {
     Swap *f = (Swap *)mem_alloc(sizeof(Swap));
     LONG n = -1;
@@ -635,6 +704,9 @@ static LONG convert(Swap *s, const char *root, const char *old, BOOL strip, UBYT
     f->ud = s->ud;
     f->planar = !strip;
     f->strip = strip;
+    f->dots = dots;
+    s->nskip = 0;
+    if (strip && dots == DOT_DEFAULT) load_plain(f);
     is_strlcpy(f->root, root, sizeof(f->root));
     if (old && !walk(f, old, W_PLANAR, 0)) why(err, errsize, old, NULL);
     else if (!f->stopped && !walk(f, f->root, strip ? W_STRIP : W_DOTS, 0)) why(err, errsize, root, NULL);
@@ -643,11 +715,15 @@ static LONG convert(Swap *s, const char *root, const char *old, BOOL strip, UBYT
         for (i = 0; i < f->nitem; i++) {
             Item *t = f->item[i];
             t->coll = find_name(f, t->name, t->hash, t->type, t->path);
-            t->tick = 1;
+            t->tick = !strip || dots != DOT_SKIP || !t->dot || t->coll;
+            if (!t->tick && (t->kind & kinds)) s->nskip++;
         }
         n = (LONG)swap_apply(f, kinds, failed, err, errsize);
+        if (!strip && !strcmp(s->root, f->root))
+            for (i = 0; i < f->nitem; i++) if (f->item[i]->done) set_dot(s, f->item[i]);
     }
     s->stopped = f->stopped;
+    for (i = 0; i <= ICT_TRASH; i++) mem_free(f->plain[i]);
     swap_free(f);
     mem_free(f);
     return n;
@@ -655,12 +731,12 @@ static LONG convert(Swap *s, const char *root, const char *old, BOOL strip, UBYT
 
 LONG swap_add_planar(Swap *s, const char *root, const char *old, ULONG *failed, char *err, ULONG errsize)
 {
-    return convert(s, root, old, FALSE, 0xFF, failed, err, errsize);
+    return convert(s, root, old, FALSE, DOT_CONVERT, 0xFF, failed, err, errsize);
 }
 
-LONG swap_remove_glow(Swap *s, const char *root, const char *old, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
+LONG swap_remove_glow(Swap *s, const char *root, const char *old, UBYTE dots, UBYTE kinds, ULONG *failed, char *err, ULONG errsize)
 {
-    return convert(s, root, old, TRUE, kinds, failed, err, errsize);
+    return convert(s, root, old, TRUE, dots, kinds, failed, err, errsize);
 }
 
 /* ---- icons in neat rows ----------------------------------------------------- */

@@ -7,7 +7,7 @@
  *   IconSwapGlow <disk or drawer> EXPORT=<drawer>
  *   IconSwapGlow <disk or drawer> PUTBACK=<pack>
  *   IconSwapGlow <disk or drawer> PLANAR [FROM=<old icons>]
- *   IconSwapGlow <disk or drawer> REMOVEGLOW [FROM=<old icons>]
+ *   IconSwapGlow <disk or drawer> REMOVEGLOW [FROM=<old icons>] [CONVERT | SKIP]
  *   IconSwapGlow <disk or drawer> CLEANUP
  *
  * Without DRAWERS, PROGRAMS, DOCUMENTS or DISKS it is drawers only, but
@@ -29,9 +29,9 @@
 #include "version.h"
 #include "locale_support.h"
 
-#define TEMPLATE "WHERE,FROM/K,FROM2/K,LIST/S,REPLACE/S,UNDO/S,DRAWERS/S,PROGRAMS/S,DOCUMENTS/S,DISKS/S,DEFAULTS/S,NEWICONS/S,QUIET/S,EXPORT/K,PLANAR/S,REMOVEGLOW/S,CLEANUP/S,PUTBACK/K"
+#define TEMPLATE "WHERE,FROM/K,FROM2/K,LIST/S,REPLACE/S,UNDO/S,DRAWERS/S,PROGRAMS/S,DOCUMENTS/S,DISKS/S,DEFAULTS/S,NEWICONS/S,QUIET/S,EXPORT/K,PLANAR/S,REMOVEGLOW/S,CLEANUP/S,PUTBACK/K,CONVERT/S,SKIP/S"
 enum { A_WHERE, A_FROM, A_FROM2, A_LIST, A_REPLACE, A_UNDO, A_DRAWERS, A_PROGRAMS, A_DOCUMENTS, A_DISKS,
-       A_DEFAULTS, A_NEWICONS, A_QUIET, A_EXPORT, A_PLANAR, A_REMOVE, A_CLEANUP, A_PUTBACK, A_COUNT };
+       A_DEFAULTS, A_NEWICONS, A_QUIET, A_EXPORT, A_PLANAR, A_REMOVE, A_CLEANUP, A_PUTBACK, A_CONVERT, A_SKIP, A_COUNT };
 
 static void outf(const char *fmt, ...)
 {
@@ -76,6 +76,7 @@ LONG cli_run(void)
     if (a[A_DOCUMENTS]) kinds |= K_DOCUMENTS;
     if (a[A_DISKS])     kinds |= K_DISKS;
     if (!a[A_WHERE] || (!a[A_UNDO] && !a[A_EXPORT] && !a[A_PLANAR] && !a[A_REMOVE] && !a[A_CLEANUP] && !a[A_PUTBACK] && !a[A_FROM] && !a[A_DEFAULTS])) { FreeArgs(rda); return usage(); }
+    if ((a[A_CONVERT] || a[A_SKIP]) && (!a[A_REMOVE] || (a[A_CONVERT] && a[A_SKIP]))) { FreeArgs(rda); return usage(); }
     /* they change the whole disk: not when something else is asked for as well */
     if (a[A_PUTBACK] && a[A_CLEANUP]) { FreeArgs(rda); return usage(); }
     if ((a[A_CLEANUP] || a[A_PUTBACK]) && (a[A_REMOVE] || a[A_FROM] || kinds)) { FreeArgs(rda); return usage(); }
@@ -108,10 +109,12 @@ LONG cli_run(void)
     if (a[A_PLANAR] || a[A_REMOVE] || a[A_CLEANUP] || a[A_PUTBACK]) {
         n = a[A_PUTBACK] ? swap_put_back(s, (const char *)a[A_WHERE], (const char *)a[A_PUTBACK], &failed, err, sizeof(err))
           : a[A_CLEANUP] ? swap_tidy(s, (const char *)a[A_WHERE], &failed, err, sizeof(err))
-          : a[A_REMOVE] ? swap_remove_glow(s, (const char *)a[A_WHERE], (const char *)a[A_FROM], kinds ? kinds : 0xFF, &failed, err, sizeof(err))
+          : a[A_REMOVE] ? swap_remove_glow(s, (const char *)a[A_WHERE], (const char *)a[A_FROM],
+                                           a[A_CONVERT] ? DOT_CONVERT : a[A_SKIP] ? DOT_SKIP : DOT_DEFAULT, kinds ? kinds : 0xFF, &failed, err, sizeof(err))
                         : swap_add_planar(s, (const char *)a[A_WHERE], (const char *)a[A_FROM], &failed, err, sizeof(err));
         if (n >= 0) { outf(GS(a[A_PUTBACK] ? MSG_PUT_BACK : a[A_CLEANUP] ? MSG_TIDIED : a[A_REMOVE] ? MSG_REMOVED : MSG_PLANAR_DONE), (unsigned long)n); outf("\n"); }
         else if (err[0]) { outf("%s\n", err); rc = RETURN_ERROR; }
+        if (a[A_REMOVE] && s->nskip) { outf(GS(MSG_SKIPPED), (unsigned long)s->nskip); outf("\n"); }
         if (s->stopped) { outf("%s\n", GS(MSG_STOPPED)); rc = RETURN_WARN; }
         if (failed) { outf(GS(MSG_FAILED), (unsigned long)failed, err); outf("\n"); rc = RETURN_ERROR; }
         goto done;

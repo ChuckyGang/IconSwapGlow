@@ -52,6 +52,7 @@ void  text(Env *e, struct RastPort *rp, LONG pen, LONG x, LONG y, LONG w, const 
 void  draw_pic(Env *e, struct RastPort *rp, const Pic *p, LONG x, LONG y, LONG w, LONG h);
 Pic  *load_pic(const char *path);
 Pic  *load_pic_fmt(const char *path, UBYTE *fmt);          /* fmt: FMT_..., only if there is a picture */
+Pic *load_pic_planar(const char *path, BOOL *dot);     /* the old-style picture; dot: none, or only a dot */
 
 typedef struct {                         /* rows the owner draws */
     Env *e;

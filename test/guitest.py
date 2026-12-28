@@ -50,6 +50,13 @@ for size in ('800x600', '640x256'):
     defs = os.environ['ICONSWAPGLOW_DEFAULTS'] = os.path.join(tmp, 'defs2'); rd = lambda *p: open(os.path.join(*p), 'rb').read()
     gui(tmp, size, ['gadid 19', 'expect Default icons', 'gadid 20', 'set 2 ' + g, 'expect Default icons', 'esc'])
     assert sorted(os.listdir(defs)) == ['def_drawer.info', 'def_tool.info'] and rd(defs, 'def_drawer.info') == rd(g, 'def_drawer.info')
+    # some are set already: asks. Cancel, only the empty ones, replace; the same pictures again: nothing to ask
+    g2 = os.path.join(tmp, 'glow2'); put(g2, 'def_drawer.info', c.icon(2, 42, 42, glow=5)); put(g2, 'def_project.info', c.icon(4, 43, 43, glow=6))
+    old = rd(defs, 'def_drawer.info'); fill = lambda *a: gui(tmp, size, ['gadid 19', 'gadid 20', 'set 2 ' + g2] + list(a))
+    fill('expect already: 1', 'esc', 'expect Default icons', 'esc'); assert sorted(os.listdir(defs)) == ['def_drawer.info', 'def_tool.info'] and rd(defs, 'def_drawer.info') == old
+    fill('expect already: 1', 'gadid 2', 'expect Default icons', 'esc'); assert rd(defs, 'def_drawer.info') == old and rd(defs, 'def_project.info') == rd(g2, 'def_project.info')
+    fill('expect already: 1', 'gadid 1', 'expect Default icons', 'esc'); assert rd(defs, 'def_drawer.info') == rd(g2, 'def_drawer.info')
+    fill('expect Default icons', 'esc'); os.remove(os.path.join(defs, 'def_project.info'))
     gui(tmp, size, ['gadid 19', 'gadid 13', 'gadid 3', 'expect Pick an icon', 'set 8 ' + g, 'set 3 ed', 'wclick 40 85', 'enter', 'gadid 21'])
     assert rd(defs, 'def_tool.info') == rd(g, 'Ed.info')
     gui(tmp, size, start[:2] + key + ['gadid 13', 'gadid 19', 'gadid 12', 'esc', 'wclick 60 100', 'gadid %d' % REPLACE])
@@ -57,16 +64,36 @@ for size in ('800x600', '640x256'):
     # export: from, to; the new drawer IconPack in a drawer that is not empty
     gui(tmp, size, start[:2] + ['gadid 20', 'gadid 1', 'set 2 ' + g, 'set 2 ' + tmp])
     assert sorted(c.snap(os.path.join(tmp, 'IconPack'))) == ['A.info', 'Ed.info', 'IconSwapGlow.list', 'Original/def_tool.info', 'def_drawer.info', 'def_tool.info']
-    # remove glow: Cancel changes nothing, "Make it" does it, and the icons are in the list then
+    # remove glow: Cancel changes nothing, "Remove" does it, and the icons are in the list then
     ga = c.snap(g); fixg = ['gadid %d' % FIXCH, 'set 2 ' + g]
     gui(tmp, size, fixg + ['gadid 22', 'expect ALL icons', 'esc']); assert c.snap(g) == ga
-    o = gui(tmp, size, fixg + ['gadid 22', 'gadid 2', 'dump']); z = c.snap(g)
+    o = gui(tmp, size, fixg + ['gadid 22', 'expect inside them', 'gadid 1', 'dump']); z = c.snap(g)
     assert all(b'FORM' not in z[n] for n in ga) and 'total=2' in o             # the two drawers
     gui(tmp, size, fixg + ['gadid %d' % UNDO]); assert c.snap(g) == ga
     # there and back with that pack
-    gui(tmp, size, fixg + ['gadid 22', 'gadid 2']); assert c.snap(g) != ga
+    gui(tmp, size, fixg + ['gadid 22', 'gadid 1']); assert c.snap(g) != ga
     gui(tmp, size, fixg + ['gadid 20', 'expect Put back', 'gadid 2', 'set 2 ' + os.path.join(tmp, 'IconPack')]); z = c.snap(g)
     assert all(z[n] == ga[n] for n in ga); gui(tmp, size, fixg + ['gadid %d' % UNDO]); gui(tmp, size, fixg + ['gadid %d' % UNDO]); assert c.snap(g) == ga
+    # a click on "Now" shows the old-style picture, and again the GlowIcon; nothing changes
+    nowc = 'wclick %d 110' % (550 if size[0] == '8' else 470); sh = [os.path.join(tmp, 's%d' % i) for i in range(3)]
+    gui(tmp, size, fixg + ['shot ' + sh[0], nowc, 'shot ' + sh[1], nowc, 'shot ' + sh[2]]); sh = [open(x, 'rb').read() for x in sh]
+    assert sh[0] == sh[2] != sh[1] and c.snap(g) == ga
+    # some with only a dot: asks what those get. Skip selects them, in the kinds they are of
+    dl = os.path.join(tmp, 'dl'); big = c.icon(3, 40, 40, glow=7); put(dl, 'Dot.info', c.icon(3, 4, 4, fill=0) + big[big.index(b'FORM'):]); put(dl, 'Full.info', c.icon(2, 20, 20, glow=9))
+    db = c.snap(dl); fixd = ['gadid %d' % FIXCH, 'set 2 ' + dl]; w = lambda: c.W(c.snap(dl)['Dot.info'], 12); rm = fixd + ['gadid 22', 'expect 1 of the 2']
+    gui(tmp, size, rm + ['esc']); assert c.snap(dl) == db
+    gui(tmp, size, rm + ['gadid 1']); assert w() == 48 and b'FORM' not in b''.join(c.snap(dl)[n] for n in db); c.undo(dl, db)
+    gui(tmp, size, rm + ['gadid 2', 'set 2 ' + fix]); assert w() == 48; c.undo(dl, db)
+    gui(tmp, size, rm + ['gadid 3']); assert w() == 40; c.undo(dl, db)
+    o = gui(tmp, size, rm + ['gadid 4', 'dump']); z = c.snap(dl); assert z['Dot.info'] == db['Dot.info'] and b'FORM' not in z['Full.info'] and 'total=1' in o
+    gui(tmp, size, fixd + ['gadid 22', 'expect 1 of the 1', 'esc']); c.undo(dl, db)
+    # "Find empty": only the one with a dot, of a kind that was not chosen; again: all. For 3.1 fills it, then there are none
+    tot = lambda *a: [int(x.split('total=')[1].split()[0]) for x in gui(tmp, size, list(a)).split('\n') if 'total=' in x]
+    assert tot(*fixd, 'dump', 'gadid 26', 'dump', 'gadid 26', 'dump') == [1, 1, 2] and tot(*fixd, 'gadid 26', 'gadid 21', 'gadid 2', 'dump', 'gadid 26', 'dump') == [2, 2]
+    assert tot(*fixg, 'dump', 'gadid 26', 'dump') == [2, 2]; c.undo(dl, db)
+    # after "For 3.1..." there are no dots any more; and nothing to remove when there are no GlowIcons
+    gui(tmp, size, fixd + ['gadid 21', 'gadid 2', 'gadid 22', 'expect inside them', 'gadid 1', 'gadid 22', 'wclick 9 5']); assert w() == 40
+    c.run(dl, 'UNDO'); c.undo(dl, db)
     # GlowIcons are in the list, but only change when asked: Tick all leaves them, the box and a click on "New" do not
     gl = os.path.join(tmp, 'gl'); put(gl, 'One.info', c.icon(2, 20, 20, glow=9)); put(gl, 'Two.info', c.icon(2)); gb = c.snap(gl)
     base = ['gadid %d' % FIXCH, 'set 2 ' + gl, 'gadid %d' % ICONCH, 'set 2 ' + g]; new = 'wclick %d 110' % (int(size[:3]) and (700 if size[0] == '8' else 580))

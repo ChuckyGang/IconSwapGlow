@@ -315,6 +315,8 @@ Pic *icon_decode(const Icon *ic)
     return p ? p : decode_planes(ic);
 }
 
+Pic *icon_decode_planar(const Icon *ic) { return decode_planes(ic); }
+
 void icon_place(UBYTE *d, ULONG at, LONG x, LONG y) { wl(d + at, (ULONG)x); wl(d + at + 4, (ULONG)y); }
 
 void icon_size(const Icon *ic, UWORD *w, UWORD *h, UWORD *win)
@@ -401,24 +403,87 @@ BOOL icon_has_planar(const Icon *ic)
     return FALSE;
 }
 
+/* An icon file with an empty picture in four colours, and nothing else. */
+static UBYTE *planar_file(UWORD w, UWORD h, ULONG *len)
+{
+    UBYTE *d, *im;
+    *len = DO_SIZE + 20 + 2 * (((w + 15UL) >> 4) * 2) * h;
+    d = (UBYTE *)mem_alloc(*len);
+    if (!d) return NULL;
+    d[0] = 0xE3; d[1] = 0x10; d[3] = 1; d[DO_TYPE] = ICT_TOOL;
+    d[DO_GAD_W] = (UBYTE)(w >> 8); d[DO_GAD_W + 1] = (UBYTE)w;
+    d[DO_GAD_H] = (UBYTE)(h >> 8); d[DO_GAD_H + 1] = (UBYTE)h;
+    d[DO_GAD_FLAGS + 1] = 4;                                  /* GADGIMAGE, selected: inverted */
+    wl(d + DO_IMAGE1, 1);
+    im = d + DO_SIZE;
+    memcpy(im + 4, d + DO_GAD_W, 4);
+    im[9] = 2; im[13] = 1; im[14] = 3;                        /* depth, data, plane pick */
+    return d;
+}
+
+/* The plain default icons, drawn as boxes: x, y, width, height, colour
+ * (0 grey, 1 black, 2 white, 3 blue).  Width 0 is the end. */
+typedef struct { UBYTE x, y, w, h, c; } Box;
+#define RAISED(x, y, w, h) { x, y, w, h, 1 }, { x, y, (w) - 1, (h) - 1, 2 }, { (x) + 1, (y) + 1, (w) - 2, (h) - 2, 0 }
+
+static const Box plain_disk[] = {
+    RAISED(0, 0, 44, 26), { 2, 1, 40, 24, 3 },
+    { 11, 1, 22, 8, 1 }, { 12, 1, 20, 7, 2 }, { 25, 2, 4, 5, 1 },          /* the shutter */
+    { 7, 12, 30, 13, 1 }, { 8, 13, 28, 12, 2 },                            /* the label */
+    { 11, 16, 22, 1, 1 }, { 11, 19, 22, 1, 1 }, { 11, 22, 14, 1, 1 }, { 0, 0, 0, 0, 0 } };
+static const Box plain_drawer[] = {
+    RAISED(0, 0, 52, 20),
+    { 4, 3, 44, 14, 2 }, { 4, 3, 43, 13, 1 }, { 5, 4, 42, 12, 3 },         /* the front */
+    { 19, 8, 14, 4, 1 }, { 19, 8, 13, 3, 2 }, { 20, 9, 12, 2, 0 }, { 0, 0, 0, 0, 0 } };
+static const Box plain_tool[] = {
+    RAISED(0, 0, 48, 24),
+    { 2, 1, 44, 5, 3 }, { 2, 6, 44, 1, 1 }, { 5, 2, 4, 3, 2 }, { 39, 2, 4, 3, 2 },     /* title bar */
+    { 4, 8, 40, 14, 2 }, { 4, 8, 39, 13, 1 }, { 5, 9, 38, 12, 0 },
+    { 9, 11, 12, 8, 3 }, { 25, 12, 14, 1, 1 }, { 25, 15, 14, 1, 1 }, { 25, 18, 9, 1, 1 }, { 0, 0, 0, 0, 0 } };
+static const Box plain_project[] = {
+    { 0, 0, 28, 26, 1 }, { 28, 6, 8, 20, 1 }, { 1, 1, 27, 24, 2 }, { 27, 7, 8, 18, 2 },
+    { 27, 0, 2, 7, 1 }, { 28, 1, 2, 1, 1 }, { 29, 2, 2, 1, 1 }, { 30, 3, 2, 1, 1 },    /* the corner */
+    { 31, 4, 2, 1, 1 }, { 32, 5, 3, 1, 1 }, { 27, 6, 9, 1, 1 },
+    { 5, 5, 17, 1, 3 }, { 5, 9, 25, 1, 1 }, { 5, 12, 25, 1, 1 }, { 5, 15, 25, 1, 1 }, { 5, 18, 25, 1, 1 }, { 5, 21, 15, 1, 1 },
+    { 0, 0, 0, 0, 0 } };
+static const Box plain_trash[] = {
+    { 14, 0, 12, 1, 1 }, { 14, 0, 2, 3, 1 }, { 24, 0, 2, 3, 1 },           /* handle, lid, can */
+    RAISED(2, 3, 36, 4),
+    { 5, 7, 30, 19, 1 }, { 6, 7, 28, 18, 3 }, { 6, 7, 1, 18, 2 },
+    { 11, 9, 2, 14, 1 }, { 13, 9, 1, 14, 2 }, { 19, 9, 2, 14, 1 }, { 21, 9, 1, 14, 2 }, { 27, 9, 2, 14, 1 }, { 29, 9, 1, 14, 2 },
+    { 0, 0, 0, 0, 0 } };
+
+UBYTE *icon_plain(UBYTE type, ULONG *len)
+{
+    static const struct { const Box *b; UBYTE w, h; } def[ICT_TRASH + 1] = {
+        { NULL, 0, 0 }, { plain_disk, 44, 26 }, { plain_drawer, 52, 20 }, { plain_tool, 48, 24 }, { plain_project, 36, 26 }, { plain_trash, 40, 26 } };
+    const Box *b;
+    ULONG x, y, bpr;
+    UBYTE *d;
+    if (!type || type > ICT_TRASH) return NULL;
+    d = planar_file(def[type].w, def[type].h, len);
+    if (!d) return NULL;
+    bpr = ((def[type].w + 15UL) >> 4) * 2;
+    for (b = def[type].b; b->w; b++)
+        for (y = b->y; y < (ULONG)b->y + b->h; y++)
+            for (x = b->x; x < (ULONG)b->x + b->w; x++) {
+                UBYTE *p = d + DO_SIZE + 20 + y * bpr + (x >> 3), *q = p + bpr * def[type].h, bit = (UBYTE)(0x80 >> (x & 7));
+                if (b->c & 1) *p |= bit; else *p &= (UBYTE)~bit;
+                if (b->c & 2) *q |= bit; else *q &= (UBYTE)~bit;
+            }
+    return d;
+}
+
 UBYTE *icon_make_planar(const Icon *pic, ULONG *len)
 {
     Pic *p = icon_decode(pic);
     ULONG bpr, x, y, k, best, dist;
-    UBYTE *d = NULL, *im;
+    UBYTE *d, *im;
     if (!p) return NULL;
     bpr = ((p->w + 15UL) >> 4) * 2;
-    *len = DO_SIZE + 20 + 2 * bpr * p->h;
-    d = (UBYTE *)mem_alloc(*len);
+    d = planar_file(p->w, p->h, len);
     if (d) {
-        d[0] = 0xE3; d[1] = 0x10; d[3] = 1; d[DO_TYPE] = ICT_TOOL;
-        d[DO_GAD_W] = (UBYTE)(p->w >> 8); d[DO_GAD_W + 1] = (UBYTE)p->w;
-        d[DO_GAD_H] = (UBYTE)(p->h >> 8); d[DO_GAD_H + 1] = (UBYTE)p->h;
-        d[DO_GAD_FLAGS + 1] = 4;                              /* GADGIMAGE, selected: inverted */
-        wl(d + DO_IMAGE1, 1);
         im = d + DO_SIZE;
-        memcpy(im + 4, d + DO_GAD_W, 4);
-        im[9] = 2; im[13] = 1; im[14] = 3;                    /* depth, data, plane pick */
         for (y = 0; y < p->h; y++)
             for (x = 0; x < p->w; x++) {
                 UBYTE c = p->pix[y * p->w + x], *b = im + 20 + y * bpr + (x >> 3);
